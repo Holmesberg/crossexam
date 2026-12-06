@@ -12,9 +12,14 @@ const tokens = (usage) => {
 
 export function blindnessText(blindness) {
   if (!blindness) return 'not checked';
-  if (!blindness.checked) return `not checked: ${blindness.reason}`;
-  if (blindness.opened.length) return "its log shows it opening the run's files, so it may have known who wrote what";
-  return `its log shows no look at the run's files${blindness.unchecked ? `, apart from names its prompt already contains, which weren't searched for: ${blindness.unchecked.join(', ')}` : ''}`;
+  const parts = blindness.named?.length ? [`its prompt itself names ${blindness.named.join(', ')}, which can show who wrote what`] : [];
+  if (!blindness.checked) parts.push(`its reads weren't checked: ${blindness.reason}`);
+  else if (blindness.opened.length) parts.push("its log shows it opening the run's files, so it may have known who wrote what");
+  else {
+    const skipped = blindness.unchecked ? `, apart from names its prompt already contains, which weren't searched for: ${blindness.unchecked.join(', ')}` : '';
+    parts.push(`its log shows no look at the run's files${skipped}`);
+  }
+  return parts.join('; ');
 }
 
 const attemptsOf = (step) => [...(step.attempts ?? []), step];

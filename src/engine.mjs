@@ -69,16 +69,18 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
   const reveals = (blind) => [...new Set([...markers, ...(Array.isArray(blind) ? blind.map(slash) : [])])];
 
   function blindness(folder, lane, prompt, blind) {
-    if (lane === 'host') return { checked: false, reason: 'answered outside crossexam' };
-    if (!lanes[lane]?.logsCommands) return { checked: false, reason: `the ${lane} lane doesn't log the agent's commands` };
-    const file = path.join(folder, 'stdout.txt');
-    if (!fs.existsSync(file)) return { checked: false, reason: 'no command log was kept' };
-    const text = slash(fs.readFileSync(file, 'utf8'));
     const shown = slash(prompt);
+    const named = (Array.isArray(blind) ? blind.map(slash) : []).filter((marker) => shown.includes(marker));
+    const hint = named.length ? { named } : {};
+    if (lane === 'host') return { checked: false, reason: 'answered outside crossexam', ...hint };
+    if (!lanes[lane]?.logsCommands) return { checked: false, reason: `the ${lane} lane doesn't log the agent's commands`, ...hint };
+    const file = path.join(folder, 'stdout.txt');
+    if (!fs.existsSync(file)) return { checked: false, reason: 'no command log was kept', ...hint };
+    const text = slash(fs.readFileSync(file, 'utf8'));
     const all = reveals(blind);
-    const unchecked = all.filter((marker) => shown.includes(marker));
+    const unchecked = all.filter((marker) => shown.includes(marker) && !named.includes(marker));
     const hits = [];
-    for (const marker of all.filter((item) => !unchecked.includes(item))) {
+    for (const marker of all.filter((item) => !shown.includes(item))) {
       for (let at = text.indexOf(marker), found = 0; at >= 0 && found < 50; at = text.indexOf(marker, at + 1), found += 1) hits.push([at, at + marker.length]);
     }
     const places = [];
@@ -88,7 +90,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       else places.push([start, end]);
     }
     const opened = places.slice(0, 3).map(([start, end]) => text.slice(Math.max(0, start - 80), Math.min(end + 80, start + 400)));
-    return { checked: true, opened, ...(places.length > 3 && { places: places.length }), ...(unchecked.length && { unchecked }) };
+    return { checked: true, opened, ...(places.length > 3 && { places: places.length }), ...hint, ...(unchecked.length && { unchecked }) };
   }
 
   function setAside(id, record, blind) {
@@ -186,7 +188,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       );
       const record = run.steps[id];
       if (record?.hash === hash && record.status === 'done') {
-        if (blind && !record.blindness) {
+        if (blind) {
           record.blindness = blindness(stepDir(id), record.lane, prompt, blind);
           save();
         }

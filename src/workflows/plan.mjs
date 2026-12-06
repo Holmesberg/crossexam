@@ -74,6 +74,14 @@ export function preamble(profile = {}, sources = []) {
   ].join('\n');
 }
 
+export const neutral = (text, order) =>
+  [
+    [`draft-${order[0]}`, 'draft-a'],
+    [`draft-${order[1]}`, 'draft-b'],
+    [`critique-by-${order[0]}`, 'critique-by-a'],
+    [`critique-by-${order[1]}`, 'critique-by-b'],
+  ].reduce((result, [name, letter]) => result.replace(new RegExp(name, 'gi'), letter), text);
+
 const anonymized = (drafts, critiques, order) =>
   [
     `# Draft A\n\n${drafts[order[0]]}`,
@@ -160,7 +168,9 @@ ${synthesis}
 
 ${anonymized(drafts, critiques, order)}`;
 
-export const revisionPrompt = (context, synthesis, losses, drafts, critiques, order) => `${context}
+export const revisionPrompt = (context, synthesis, losses, drafts, critiques, order) =>
+  neutral(
+    `${context}
 
 # Your task: revise the synthesis
 
@@ -174,7 +184,9 @@ ${synthesis}
 
 ${JSON.stringify(losses, null, 2)}
 
-${anonymized(drafts, critiques, order)}`;
+${anonymized(drafts, critiques, order)}`,
+    order,
+  );
 
 export function renderLoss(check, checker, order) {
   const lines = [`# Loss check by ${title(checker)}`, ''];

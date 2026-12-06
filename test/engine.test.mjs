@@ -217,9 +217,16 @@ test("blind steps are checked against their command logs for the run's files", a
   assert.equal(run.steps.revision.blindness.opened.length, 1);
   assert.equal(run.steps['loss-check'].blindness.checked, false);
   const footer = fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8');
-  assert.match(footer, /- synthesis \(Codex\): its log shows no look at the run's files, apart from names its prompt already contains, which weren't searched for: draft-claude, draft-codex\./);
-  assert.match(footer, /- loss-check \(Claude\): not checked: the claude lane doesn't log the agent's commands\./);
+  assert.match(footer, /- synthesis \(Codex\): its prompt itself names draft-claude, draft-codex, which can show who wrote what; its log shows no look at the run's files\./);
+  assert.match(
+    footer,
+    /- loss-check \(Claude\): its prompt itself names draft-claude, draft-codex, which can show who wrote what; its reads weren't checked: the claude lane doesn't log the agent's commands\./,
+  );
   assert.match(footer, /- revision \(Codex\): its log shows it opening the run's files/);
+  const revision = fs.readFileSync(path.join(runDir(state, run.id), 'steps', 'revision', 'prompt.md'), 'utf8');
+  assert.doesNotMatch(revision, /draft-claude|draft-codex|critique-by-claude|critique-by-codex/);
+  assert.match(revision, /drafter for draft-a/);
+  assert.equal(run.steps.revision.blindness.named, undefined);
   assert.match(renderReport(run), /## Blind steps/);
 });
 
