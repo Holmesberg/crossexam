@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { changedGateFiles } from './gates.mjs';
 import { acquire, appendEvent, runDir, saveRun } from './store.mjs';
 import { writeReport } from './report.mjs';
 import { iso, missingRequired, parseJsonLoose, sha256, stable, writeJson, writeText } from './util.mjs';
@@ -173,9 +174,17 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     dir,
     profile,
     budget,
+    fixed: lanes.fixed,
     log,
     file: (name) => path.join(dir, name),
     write: (name, text) => writeText(path.join(dir, name), text),
+    publish(name, text) {
+      const hash = sha256(text);
+      if (run.published?.[name] === hash) return;
+      writeText(path.join(dir, name), text);
+      run.published = { ...run.published, [name]: hash };
+      save();
+    },
     read: (name) => fs.readFileSync(path.join(dir, name), 'utf8'),
 
     async agent({ id, lane: wanted, role, prompt, schema, sandbox = 'read-only', cwd, addDirs = [], blind = false }) {
@@ -260,10 +269,11 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
 
     async gate(name, detail = {}) {
       const existing = run.gates[name];
-      if (existing?.status === 'approved') return existing;
-      run.gates[name] = { status: 'awaiting', requestedAt: existing?.requestedAt ?? iso(), ...detail };
+      const changedFiles = existing?.status === 'approved' ? changedGateFiles(dir, existing, detail.files) : existing?.changedFiles ?? [];
+      if (existing?.status === 'approved' && !changedFiles.length) return existing;
+      run.gates[name] = { status: 'awaiting', requestedAt: existing?.requestedAt ?? iso(), ...detail, changedFiles };
       save();
-      log({ type: 'gate-waiting', gate: name });
+      log({ type: 'gate-waiting', gate: name, changedFiles });
       throw new Pause('awaiting_approval', { gate: name, ...detail });
     },
   };

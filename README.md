@@ -30,6 +30,39 @@ crossexam resume <id>
 
 The synthesis, both drafts, both critiques and the loss check are kept under `.crossexam/runs/<id>/`.
 
+## Verify
+
+```sh
+crossexam run verify --state ./verification-state --profile ./example.verify.json \
+  --repo ../example-app --candidate 0a1b2c3 --journey review
+crossexam resume <id> --state ./verification-state
+crossexam status <id> --state ./verification-state
+```
+
+`verify` uses Git, tar and local Linux Docker images. Use `--without <commit>` for each ancestor to revert in the archived copy. The app image supplies Node, `tsx`, Chromium and the app's installed dependencies under `/app/node_modules`. Use a local daemon with isolated bridge support and pre-load both images. The run puts the app and PostgreSQL on a private network with no published ports and keeps the receipts outside the app repository.
+
+Register the app's browser test in the profile:
+
+```json
+{
+  "verify": {
+    "image": "example-integration-browser",
+    "databaseImage": "postgres:17-alpine",
+    "protected": { "paths": ["../production"], "ports": [3000], "prefixes": ["production-"] },
+    "journeys": {
+      "review": {
+        "appDir": ".", "entry": "tests/review-browser.test.ts", "port": 44990,
+        "timeoutSeconds": 180, "witnesses": ["consent.png"]
+      }
+    }
+  }
+}
+```
+
+The test must bind its app server to `127.0.0.1` on `TEST_BROWSER_PORT`, use the supplied `TEST_DATABASE_URL` and write its required screenshots to `TEST_WITNESS_DIR`. It can use `buildWeb: true` to run Vite first. An `adapter` file beside the profile can supply the browser test when the candidate lacks `entry`. An optional `closest` test can leave diagnostic evidence when the browser entry is unavailable. List additional `fixtures` relative to `appDir` to record their individual hashes. Protected paths are resolved from the command's working directory. A profile can scope a path exception to its `stateRoot/runs/<id>` with `{ "path": "…", "allowRun": true }`.
+
+Each attempt keeps its command receipts, redacted output and screenshot hashes. `resume` reuses a matching archived copy and refreshes Docker and browser evidence. If an attempt was interrupted, inspect `in-flight.json` and `resources.json` in the latest attempt. Reconcile the named Docker resources before clearing the markers and resuming.
+
 ## What it guarantees
 
 - **A fresh context per step.** No agent sees another's reasoning, only its written result.
@@ -38,7 +71,7 @@ The synthesis, both drafts, both critiques and the loss check are kept under `.c
 - **Resumable.** A step reruns only if it failed or its prompt, schema, lane settings or folders changed. Editing a file an agent read doesn't rerun it yet. A crash, a budget pause or a gate only stops the run, and `resume` continues it. At a gate, `resume` reruns only the changed steps and stops there again. Earlier attempts keep their files, and their tokens count in the totals.
 - **Budgets.** A profile caps the number of agents, how many run at once, the minutes per agent and the minutes in total. Reaching a cap pauses the run. The report shows the tokens each command line reported, with the cached share apart.
 - **Read-only by default.** Claude gets only Read, Grep and Glob. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed.
-- **A human gate.** Approval is recorded with the approver's own words.
+- **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. Approvals from earlier versions still work.
 - **Host steps.** When a command line isn't signed in, its steps can fall back to `host`. crossexam writes the prompt to a file, and you or another agent answers it with `crossexam submit`. A submitted answer is kept even if that command line signs in before the run resumes.
 
 ## Profile
@@ -60,12 +93,11 @@ The synthesis, both drafts, both critiques and the loss check are kept under `.c
 
 ## Status
 
-Version 0.1. The `plan` workflow works. Its tests use fake command lines, so they never spend your plan. Its first live run planned the remaining work of a real application. In that run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
+Version 0.1 includes `plan` and the first browser pass of `verify`. Tests use fake command lines. In the first live `plan` run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
 
 Next:
 - **The files an agent read in the cache key**, so that editing them reruns the steps that read them.
 - **Sign-in checks that refuse an API-key login**, and Claude's reads logged so that its blind steps are checked too.
-- **`verify`:** tests, then an isolated copy of the running app in a real browser, through normal and adverse paths. Each check leaves a receipt with the command, its raw output and its input hashes.
 - **`hunt`:** fresh hunters take slices of the app, alternating models. A skeptic from the other model tries to disprove each finding, and a finding survives only with a failing test or a reproduction. A planted defect is the control: a hunt that misses it fails.
 - **Guards in code, for both models:** no writes outside the step's worktree, a scope check of every diff, and no `reset --hard`, `clean` or `branch -D`.
 - **`implement`, `repair` and `ship`:** a failing test first and the smallest change, then a pull request built from the receipts.

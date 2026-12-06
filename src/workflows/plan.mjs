@@ -261,11 +261,11 @@ export default {
       return step.lane === step.wanted ? laneName(step.lane) : `${laneName(step.lane)} for ${laneName(step.wanted)}`;
     };
     const seen = blind.map(([id, result]) => `- ${id} (${who(id)}): ${blindnessText(result.blindness)}.`);
-    ctx.write(
+    ctx.publish(
       'synthesis.md',
       `${synthesis.text.trimEnd()}\n\n---\n\n${legend(order)} ${title(lead)} synthesized, and ${title(checker)} checked for losses. These steps saw the drafts only as A and B, and crossexam checked their command logs for the run's files:\n\n${seen.join('\n')}\n`,
     );
-    ctx.write('loss-check.md', renderLoss(loss.json, checker, order));
+    ctx.publish('loss-check.md', renderLoss(loss.json, checker, order));
     await ctx.gate('plan', { files: ['synthesis.md', 'loss-check.md'] });
     return { synthesis: ctx.file('synthesis.md') };
   },

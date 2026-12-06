@@ -1,6 +1,8 @@
 import path from 'node:path';
+import { changedGateFiles } from './gates.mjs';
 import { runDir } from './store.mjs';
 import { writeText } from './util.mjs';
+import { verifyEvidence } from './verify-receipts.mjs';
 
 const minutes = (ms) => (ms ? `${(ms / 60000).toFixed(1)} min` : '');
 const count = (value) => (value ?? 0).toLocaleString('en-US');
@@ -32,7 +34,7 @@ const NEXT = {
   done: () => 'Nothing. The run is finished.',
 };
 
-export function renderReport(run) {
+export function renderReport(run, dir) {
   const rows = Object.entries(run.steps).map(
     ([id, step]) =>
       `| ${id} | ${step.lane}${step.wanted && step.wanted !== step.lane ? ` (for ${step.wanted})` : ''} | ${step.role} | ${step.status}${step.attempts?.length ? `, attempt ${step.attempts.length + 1}` : ''} | ${minutes(step.durationMs)} | ${tokens(step.usage)} |`,
@@ -55,15 +57,23 @@ export function renderReport(run) {
     }),
     { input: 0, cachedInput: 0, output: 0, host: 0 },
   );
-  const gates = Object.entries(run.gates).map(
-    ([name, gate]) => `- **${name}**: ${gate.status}${gate.note ? `, with the note "${gate.note}"` : ''}${gate.files ? `. Files: ${gate.files.join(', ')}` : ''}`,
-  );
+  let expired = false;
+  const gates = Object.entries(run.gates).map(([name, gate]) => {
+    const changed = gate.status === 'approved' && dir ? changedGateFiles(dir, gate) : gate.changedFiles ?? [];
+    const status = gate.status === 'approved' && changed.length ? 'approval expired' : gate.status;
+    if (status === 'approval expired') expired = true;
+    return `- **${name}**: ${status}${gate.note ? `, with the note "${gate.note}"` : ''}${gate.files ? `. Files: ${gate.files.join(', ')}` : ''}${changed.length ? `. Files changed since approval: ${changed.join(', ')}` : ''}`;
+  });
+  const verification = run.workflow === 'verify' && dir ? verifyEvidence(dir) : undefined;
+  let state = run.state;
+  if (state === 'done' && verification) state = 'stale';
+  if (expired && ['approved', 'done'].includes(state)) state = 'awaiting_approval';
   return [
     `# crossexam run ${run.id}`,
     '',
-    `Workflow \`${run.workflow}\`. State **${run.state}**. Elapsed ${minutes(run.elapsedMs) || '0 min'}. Agents started: ${run.usage.agentsStarted}. Tokens reported: ${count(totals.input)} in, ${count(totals.cachedInput)} of them cached, and ${count(totals.output)} out.${totals.host ? ` Host steps reported ${count(totals.host)} more in all.` : ''}`,
+    `Workflow \`${run.workflow}\`. State **${state}**. Elapsed ${minutes(run.elapsedMs) || '0 min'}. Agents started: ${run.usage.agentsStarted}. Tokens reported: ${count(totals.input)} in, ${count(totals.cachedInput)} of them cached, and ${count(totals.output)} out.${totals.host ? ` Host steps reported ${count(totals.host)} more in all.` : ''}`,
     '',
-    `**Next:** ${(NEXT[run.state] ?? (() => `\`crossexam resume ${run.id}\``))(run)}`,
+    `**Next:** ${(NEXT[state] ?? (() => `\`crossexam resume ${run.id}\``))(run)}`,
     '',
     '## Steps',
     '',
@@ -74,10 +84,13 @@ export function renderReport(run) {
     ...(earlier.length ? ['## Earlier attempts', '', 'Their files are under each step\'s `attempts` folder, and their tokens are in the totals above.', '', ...earlier, ''] : []),
     ...(blind.length ? ['## Blind steps', '', "These steps weren't told who wrote what. crossexam searched their command logs for the run's files:", '', ...blind, ''] : []),
     ...(gates.length ? ['## Gates', '', ...gates, ''] : []),
+    ...(verification ? ['## Verification', '', verification, ''] : []),
+    ...(verification === null && run.output?.evidence ? ['## Verification', '', `Passed. Evidence in \`${run.output.evidence}\`.`, ''] : []),
     ...(run.error ? ['## Error', '', '```', run.error.split('\n').slice(0, 8).join('\n'), '```', ''] : []),
   ].join('\n');
 }
 
 export function writeReport(state, run) {
-  return writeText(path.join(runDir(state, run.id), 'report.md'), renderReport(run));
+  const dir = runDir(state, run.id);
+  return writeText(path.join(dir, 'report.md'), renderReport(run, dir));
 }
