@@ -1,0 +1,70 @@
+import path from 'node:path';
+import { findBin, parseJsonLoose, runProcess, scrubEnv, writeText } from '../util.mjs';
+
+const READ_TOOLS = ['Read', 'Grep', 'Glob'];
+const WRITE_TOOLS = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch'];
+
+export function claudeArgs({ schema, sandbox, addDirs = [], config = {} }) {
+  if (sandbox !== 'read-only') throw new Error('The claude lane runs read-only steps only in this version.');
+  const args = [...(config.binArgs ?? []), '-p', '--output-format', 'json', '--strict-mcp-config'];
+  args.push('--allowedTools', ...(config.allowedTools ?? READ_TOOLS));
+  args.push('--disallowedTools', ...WRITE_TOOLS);
+  if (config.model) args.push('--model', config.model);
+  if (config.effort) args.push('--effort', config.effort);
+  for (const directory of addDirs) args.push('--add-dir', directory);
+  if (schema) args.push('--json-schema', JSON.stringify(schema));
+  return args;
+}
+
+export function parseClaude(stdout, schema) {
+  const line = stdout.trim().split('\n').filter(Boolean).at(-1);
+  let parsed;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return { ok: false, error: 'no JSON result on stdout' };
+  }
+  const usage = parsed.usage
+    ? {
+        input: (parsed.usage.input_tokens ?? 0) + (parsed.usage.cache_creation_input_tokens ?? 0) + (parsed.usage.cache_read_input_tokens ?? 0),
+        cachedInput: parsed.usage.cache_read_input_tokens ?? 0,
+        output: parsed.usage.output_tokens ?? 0,
+      }
+    : undefined;
+  const session = parsed.session_id;
+  if (parsed.is_error || parsed.subtype !== 'success') {
+    return { ok: false, error: `claude ended with ${parsed.subtype}: ${String(parsed.result ?? '').slice(0, 400)}`, usage, session };
+  }
+  if (!schema) return { ok: true, text: String(parsed.result ?? ''), usage, session, turns: parsed.num_turns };
+  const json = parsed.structured_output ?? parseJsonLoose(parsed.result);
+  if (json === undefined) return { ok: false, error: 'no structured output', usage, session };
+  return { ok: true, text: JSON.stringify(json, null, 2), json, usage, session, turns: parsed.num_turns };
+}
+
+export function claudeLane() {
+  const bin = (config) => config.bin ?? findBin('claude');
+  return {
+    async available(config = {}) {
+      const executable = bin(config);
+      if (!executable) return { ok: false, detail: 'claude was not found; set lanes.claude.bin or CROSSEXAM_CLAUDE_BIN' };
+      const result = await runProcess({ bin: executable, args: [...(config.binArgs ?? []), 'auth', 'status'], env: scrubEnv(), timeoutMs: 30000 });
+      const status = parseJsonLoose(result.stdout);
+      if (status?.loggedIn) return { ok: true, detail: `signed in (${status.authMethod})` };
+      if (status) return { ok: false, detail: 'not signed in; run `claude auth login --claudeai`' };
+      return { ok: false, detail: `\`claude auth status\` failed with exit ${result.code}` };
+    },
+    async run({ prompt, schema, sandbox, cwd, addDirs, config, stepDir, timeoutMs }) {
+      const args = claudeArgs({ schema, sandbox, addDirs, config });
+      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(), input: prompt, timeoutMs });
+      writeText(path.join(stepDir, 'stdout.txt'), result.stdout);
+      writeText(path.join(stepDir, 'stderr.txt'), result.stderr);
+      const meta = { exitCode: result.code, timedOut: result.timedOut, durationMs: result.durationMs };
+      if (result.timedOut) return { ok: false, error: `timed out after ${Math.round(timeoutMs / 60000)} minutes`, meta };
+      const parsed = parseClaude(result.stdout, schema);
+      if (!parsed.ok && result.code !== 0 && parsed.error === 'no JSON result on stdout') {
+        parsed.error = `exit ${result.code}: ${(result.error ?? result.stderr).slice(0, 400)}`;
+      }
+      return { ...parsed, meta: { ...meta, turns: parsed.turns } };
+    },
+  };
+}

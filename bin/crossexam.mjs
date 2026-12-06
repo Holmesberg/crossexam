@@ -1,0 +1,189 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { execute } from '../src/engine.mjs';
+import { createLanes } from '../src/lanes/index.mjs';
+import { renderReport, writeReport } from '../src/report.mjs';
+import { appendEvent, createRun, listRuns, loadRun, runDir, saveRun } from '../src/store.mjs';
+import { iso, readJson } from '../src/util.mjs';
+import { workflows } from '../src/workflows/index.mjs';
+
+const HELP = `crossexam: Claude and Codex cross-examine each other's plans and findings, on your own subscriptions.
+
+Usage:
+  crossexam run <workflow> [options]    Start a run. Workflows: ${Object.keys(workflows).join(', ')}
+  crossexam resume [id]                 Continue a paused or failed run (default: the latest)
+  crossexam status [id]                 Show one run's report, or list all runs
+  crossexam pending [id]                List the steps waiting for a host
+  crossexam submit <id> <step> <file>   Fulfil a waiting host step with the contents of <file>
+  crossexam approve <id> --note <text>  Approve the waiting gate, in the approver's own words
+  crossexam lanes                       Check which agent command lines are signed in
+
+Options:
+  --state <dir>       Where runs are kept (default: ./.crossexam)
+  --profile <file>    Profile JSON (default: ./crossexam.json when present)
+  --cwd <dir>         Where agents work (default: the current directory)
+  --add-dir <dir>     Another folder agents may read (repeatable)
+  --brief <file>      The brief for the plan workflow
+  --source <file>     A file agents read first (repeatable)
+  --lane <from=to>    Route one lane to another, such as claude=host (repeatable)
+  --synthesizer <l>   The lane that synthesizes: claude (default) or codex
+  --gate <name>       The gate to approve (default: the waiting one)
+  --note <text>       The approver's words, recorded with the approval
+`;
+
+const { values: options, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    state: { type: 'string' },
+    profile: { type: 'string' },
+    cwd: { type: 'string' },
+    'add-dir': { type: 'string', multiple: true },
+    brief: { type: 'string' },
+    source: { type: 'string', multiple: true },
+    lane: { type: 'string', multiple: true },
+    synthesizer: { type: 'string' },
+    gate: { type: 'string' },
+    note: { type: 'string' },
+    help: { type: 'boolean', short: 'h' },
+  },
+});
+
+const [command, ...rest] = positionals;
+const state = path.resolve(options.state ?? '.crossexam');
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+function loadProfile(file) {
+  const candidate = file ?? (fs.existsSync('crossexam.json') ? 'crossexam.json' : null);
+  if (!candidate) return { file: null, profile: {} };
+  const resolved = path.resolve(candidate);
+  return { file: resolved, profile: readJson(resolved) };
+}
+
+function routes(pairs = []) {
+  return Object.fromEntries(
+    pairs.map((pair) => {
+      const [from, to] = pair.split('=');
+      if (!from || !['claude', 'codex', 'host'].includes(to)) fail(`--lane expects from=to with to being claude, codex or host, not "${pair}".`);
+      return [from, to];
+    }),
+  );
+}
+
+function summarize(run) {
+  console.log(`Run ${run.id}: ${run.state}.`);
+  console.log(`Report: ${path.join(runDir(state, run.id), 'report.md')}`);
+  if (run.state === 'awaiting_approval') {
+    for (const file of run.pause?.files ?? []) console.log(`Read: ${path.join(runDir(state, run.id), file)}`);
+  }
+  if (run.state === 'waiting_host') console.log(`Waiting for a host: crossexam pending ${run.id}`);
+  if (run.state === 'failed') console.log(run.error?.split('\n')[0]);
+}
+
+async function go(run, profile) {
+  const workflow = workflows[run.workflow];
+  if (!workflow) fail(`Unknown workflow ${run.workflow}.`);
+  const result = await execute({ state, run, workflow, lanes: createLanes(), profile });
+  summarize(result);
+  if (result.state === 'failed') process.exitCode = 1;
+}
+
+if (options.help || !command) {
+  console.log(HELP);
+  process.exit(0);
+}
+
+switch (command) {
+  case 'run': {
+    const name = rest[0];
+    if (!workflows[name]) fail(`Unknown workflow "${name}". Workflows: ${Object.keys(workflows).join(', ')}.`);
+    const { file, profile } = loadProfile(options.profile);
+    if (options.synthesizer && !['claude', 'codex'].includes(options.synthesizer)) fail('--synthesizer is claude or codex.');
+    const spec = {
+      cwd: path.resolve(options.cwd ?? '.'),
+      addDirs: (options['add-dir'] ?? []).map((directory) => path.resolve(directory)),
+      inputs: {
+        brief: options.brief ? path.resolve(options.brief) : undefined,
+        sources: (options.source ?? []).map((source) => path.resolve(source)),
+      },
+      laneOverrides: routes(options.lane),
+      synthesizer: options.synthesizer,
+      profileFile: file,
+    };
+    const run = createRun(state, { workflow: name, spec });
+    console.log(`Started run ${run.id}.`);
+    await go(run, profile);
+    break;
+  }
+  case 'resume': {
+    const run = loadRun(state, rest[0]);
+    if (run.state === 'done') fail(`Run ${run.id} is already done.`);
+    if (run.state === 'awaiting_approval') fail(`Run ${run.id} waits for approval: crossexam approve ${run.id} --note "<your words>"`);
+    if (options.lane) run.spec.laneOverrides = { ...run.spec.laneOverrides, ...routes(options.lane) };
+    const { profile } = loadProfile(options.profile ?? run.spec.profileFile ?? undefined);
+    await go(run, profile);
+    break;
+  }
+  case 'status': {
+    if (rest[0]) {
+      console.log(renderReport(loadRun(state, rest[0])));
+      break;
+    }
+    for (const run of listRuns(state)) console.log(`${run.id}  ${run.state}`);
+    break;
+  }
+  case 'pending': {
+    const run = loadRun(state, rest[0]);
+    const waiting = Object.entries(run.steps).filter(([, step]) => step.status === 'waiting_host');
+    if (!waiting.length) console.log('No steps are waiting for a host.');
+    for (const [id, step] of waiting) {
+      console.log(`${id}  (${step.role}, for ${step.wanted})  prompt: ${path.join(runDir(state, run.id), 'steps', id, 'prompt.md')}`);
+    }
+    break;
+  }
+  case 'submit': {
+    const [id, stepId, file] = rest;
+    if (!id || !stepId || !file) fail('Usage: crossexam submit <id> <step> <file>');
+    const run = loadRun(state, id);
+    const step = run.steps[stepId];
+    if (step?.status !== 'waiting_host') fail(`Step ${stepId} is not waiting for a host.`);
+    fs.copyFileSync(path.resolve(file), path.join(runDir(state, run.id), 'steps', stepId, 'output.md'));
+    run.steps[stepId] = { ...step, status: 'submitted', submittedAt: iso() };
+    saveRun(state, run);
+    appendEvent(state, run.id, { type: 'step-submitted', id: stepId });
+    writeReport(state, run);
+    const left = Object.values(run.steps).filter((item) => item.status === 'waiting_host').length;
+    console.log(left ? `Submitted. ${left} step(s) still wait for a host.` : `Submitted. Continue with: crossexam resume ${run.id}`);
+    break;
+  }
+  case 'approve': {
+    const run = loadRun(state, rest[0]);
+    const gate = options.gate ?? Object.keys(run.gates).find((name) => run.gates[name].status === 'awaiting');
+    if (!gate || !run.gates[gate]) fail('No gate is waiting.');
+    if (!options.note?.trim()) fail('Approve needs --note with the approver\'s own words.');
+    run.gates[gate] = { ...run.gates[gate], status: 'approved', note: options.note, approvedAt: iso(), approver: os.userInfo().username };
+    run.state = 'approved';
+    saveRun(state, run);
+    appendEvent(state, run.id, { type: 'gate-approved', gate, note: options.note });
+    writeReport(state, run);
+    console.log(`Approved gate ${gate}. Continue with: crossexam resume ${run.id}`);
+    break;
+  }
+  case 'lanes': {
+    const { profile } = loadProfile(options.profile);
+    const lanes = createLanes();
+    for (const name of Object.keys(lanes)) {
+      const status = await lanes[name].available(profile.lanes?.[name] ?? {});
+      console.log(`${name}: ${status.ok ? 'ready' : 'unavailable'}, ${status.detail}`);
+    }
+    break;
+  }
+  default:
+    fail(`Unknown command "${command}".\n\n${HELP}`);
+}

@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { claudeArgs, claudeLane } from '../src/lanes/claude.mjs';
+import { codexArgs, codexLane } from '../src/lanes/codex.mjs';
+import { CRITIQUE_SCHEMA } from '../src/workflows/plan.mjs';
+
+const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
+const fake = (name) => ({ bin: process.execPath, binArgs: [path.join(fixtures, name)] });
+const stepDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-step-'));
+
+function withEnv(values, body) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  return body().finally(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
+test('the claude lane runs read-only, without billed keys, and parses text, usage and session', async () => {
+  await withEnv({ ANTHROPIC_API_KEY: 'should-not-pass' }, async () => {
+    const result = await claudeLane().run({ prompt: 'hello', sandbox: 'read-only', cwd: process.cwd(), addDirs: [], config: fake('fake-claude.mjs'), stepDir: stepDir(), timeoutMs: 30000 });
+    assert.equal(result.ok, true);
+    const seen = JSON.parse(result.text.replace(/^draft /, ''));
+    assert.equal(seen.billedKey, false);
+    assert.equal(seen.prompt, 5);
+    assert.ok(seen.args.includes('--disallowedTools'));
+    assert.deepEqual(result.usage, { input: 160, cachedInput: 50, output: 20 });
+    assert.equal(result.session, 's-1');
+  });
+});
+
+test('the claude lane returns structured output for a schema', async () => {
+  const result = await claudeLane().run({ prompt: 'critique', schema: CRITIQUE_SCHEMA, sandbox: 'read-only', cwd: process.cwd(), addDirs: [], config: fake('fake-claude.mjs'), stepDir: stepDir(), timeoutMs: 30000 });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.json, { verdict: 'sound', findings: [] });
+});
+
+test('the claude lane reports a failed run with its reason', async () => {
+  await withEnv({ FAKE_FAIL: '1' }, async () => {
+    const result = await claudeLane().run({ prompt: 'x', sandbox: 'read-only', cwd: process.cwd(), addDirs: [], config: fake('fake-claude.mjs'), stepDir: stepDir(), timeoutMs: 30000 });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /error_max_turns/);
+  });
+});
+
+test('the claude lane checks sign-in', async () => {
+  assert.equal((await claudeLane().available(fake('fake-claude.mjs'))).ok, true);
+  await withEnv({ FAKE_CLAUDE_SIGNED_OUT: '1' }, async () => {
+    const status = await claudeLane().available(fake('fake-claude.mjs'));
+    assert.equal(status.ok, false);
+    assert.match(status.detail, /claude auth login/);
+  });
+});
+
+test('the codex lane runs the sandbox it is given, without billed keys, and parses the last message and usage', async () => {
+  await withEnv({ OPENAI_API_KEY: 'should-not-pass' }, async () => {
+    const result = await codexLane().run({ prompt: 'hello', sandbox: 'read-only', cwd: process.cwd(), addDirs: [], config: fake('fake-codex.mjs'), stepDir: stepDir(), timeoutMs: 30000 });
+    assert.equal(result.ok, true);
+    const seen = JSON.parse(result.text.replace(/^draft /, ''));
+    assert.equal(seen.billedKey, false);
+    assert.deepEqual(seen.args.slice(seen.args.indexOf('-s'), seen.args.indexOf('-s') + 2), ['-s', 'read-only']);
+    assert.equal(seen.args.at(-1), '-');
+    assert.deepEqual(result.usage, { input: 200, cachedInput: 80, output: 30 });
+    assert.equal(result.session, 't-1');
+  });
+});
+
+test('the codex lane returns JSON for a schema and reports a failed turn', async () => {
+  const ok = await codexLane().run({ prompt: 'critique', schema: CRITIQUE_SCHEMA, sandbox: 'read-only', cwd: process.cwd(), addDirs: [], config: fake('fake-codex.mjs'), stepDir: stepDir(), timeoutMs: 30000 });
+  assert.deepEqual(ok.json, { verdict: 'sound', findings: [] });
+  await withEnv({ FAKE_FAIL: '1' }, async () => {
+    const failed = await codexLane().run({ prompt: 'x', sandbox: 'read-only', cwd: process.cwd(), addDirs: [], config: fake('fake-codex.mjs'), stepDir: stepDir(), timeoutMs: 30000 });
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /usage limit reached/);
+  });
+});
+
+test('a lane that outlives its time limit is killed and reported', async () => {
+  const slow = { bin: process.execPath, binArgs: ['-e', 'setTimeout(() => {}, 60000)'] };
+  const started = Date.now();
+  const result = await codexLane().run({ prompt: 'x', sandbox: 'read-only', cwd: process.cwd(), addDirs: [], config: slow, stepDir: stepDir(), timeoutMs: 500 });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /timed out/);
+  assert.ok(Date.now() - started < 15000);
+});
+
+test('the lanes refuse sandboxes they should never run', () => {
+  assert.throws(() => codexArgs({ sandbox: 'danger-full-access', cwd: '.', lastMessageFile: 'x' }), /refuses/);
+  assert.throws(() => claudeArgs({ sandbox: 'workspace-write' }), /read-only/);
+  assert.ok(!claudeArgs({ sandbox: 'read-only' }).some((arg) => /dangerously/.test(arg)));
+});

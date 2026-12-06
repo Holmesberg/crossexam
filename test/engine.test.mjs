@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { execute } from '../src/engine.mjs';
+import { acquire, createRun, runDir } from '../src/store.mjs';
+import { scrubEnv } from '../src/util.mjs';
+import plan from '../src/workflows/plan.mjs';
+
+function workspace() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-'));
+  const brief = path.join(dir, 'brief.md');
+  fs.writeFileSync(brief, '# Brief\n\nFinish the work.\n');
+  return { state: path.join(dir, 'state'), brief, dir };
+}
+
+function fakeLanes({ available = { claude: true, codex: true }, failOnce = new Set(), lossy = true } = {}) {
+  const calls = [];
+  const make = (name) => ({
+    async available() {
+      return available[name] ? { ok: true, detail: 'fake' } : { ok: false, detail: 'fake: not signed in' };
+    },
+    async run({ id, role }) {
+      calls.push(id);
+      if (failOnce.has(id)) {
+        failOnce.delete(id);
+        return { ok: false, error: 'fake failure', meta: { durationMs: 1 } };
+      }
+      const usage = { input: 10, output: 5 };
+      if (role === 'critic') {
+        const json = { verdict: 'sound-with-fixes', findings: [] };
+        return { ok: true, json, text: JSON.stringify(json), usage };
+      }
+      if (role === 'loss-checker') {
+        const json = lossy
+          ? { complete: false, losses: [{ kind: 'dropped', item: 'a risk', source: 'Codex draft', why: 'it matters' }] }
+          : { complete: true, losses: [] };
+        return { ok: true, json, text: JSON.stringify(json), usage };
+      }
+      return { ok: true, text: `${name} ${role} for ${id}`, usage };
+    },
+  });
+  return { lanes: { claude: make('claude'), codex: make('codex') }, calls };
+}
+
+const start = (state, brief, spec = {}) => createRun(state, { workflow: 'plan', spec: { cwd: process.cwd(), inputs: { brief, sources: [] }, ...spec } });
+
+test('plan runs both drafts, both critiques, a synthesis, a loss check and a revision, then waits at the gate', async () => {
+  const { state, brief } = workspace();
+  const { lanes, calls } = fakeLanes();
+  const run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
+  assert.equal(run.state, 'awaiting_approval');
+  assert.deepEqual([...calls].sort(), ['critique-by-claude', 'critique-by-codex', 'draft-claude', 'draft-codex', 'loss-check', 'revision', 'synthesis'].sort());
+  assert.equal(fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8'), 'claude reviser for revision');
+  assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'loss-check.md'), 'utf8'), /a risk/);
+  assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'report.md'), 'utf8'), /awaiting_approval/);
+});
+
+test('without approval nothing reruns, and after approval the run finishes from cache', async () => {
+  const { state, brief } = workspace();
+  const { lanes, calls } = fakeLanes({ lossy: false });
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
+  assert.equal(calls.length, 6);
+  run = await execute({ state, run, workflow: plan, lanes });
+  assert.equal(run.state, 'awaiting_approval');
+  assert.equal(calls.length, 6);
+  run.gates.plan = { ...run.gates.plan, status: 'approved', note: 'go' };
+  run = await execute({ state, run, workflow: plan, lanes });
+  assert.equal(run.state, 'done');
+  assert.equal(calls.length, 6);
+});
+
+test('a changed brief invalidates the steps that read it', async () => {
+  const { state, brief } = workspace();
+  const { lanes, calls } = fakeLanes({ lossy: false });
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
+  fs.writeFileSync(brief, '# Brief\n\nFinish different work.\n');
+  run = await execute({ state, run, workflow: plan, lanes });
+  assert.equal(calls.filter((id) => id === 'draft-claude').length, 2);
+  assert.equal(run.state, 'awaiting_approval');
+});
+
+test('an unavailable lane with a host fallback waits for submitted answers and then continues', async () => {
+  const { state, brief } = workspace();
+  const { lanes, calls } = fakeLanes({ available: { claude: false, codex: true }, lossy: false });
+  const profile = { lanes: { claude: { fallback: 'host' } } };
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes, profile });
+  assert.equal(run.state, 'waiting_host');
+  assert.deepEqual(run.pause.steps, ['draft-claude']);
+  assert.deepEqual(calls, ['draft-codex']);
+  let rounds = 0;
+  while (run.state === 'waiting_host' && rounds < 10) {
+    rounds += 1;
+    for (const [id, step] of Object.entries(run.steps)) {
+      if (step.status !== 'waiting_host') continue;
+      const answer = step.role === 'critic' ? '```json\n{"verdict":"sound","findings":[]}\n```' : `host answer for ${id}`;
+      fs.writeFileSync(path.join(runDir(state, run.id), 'steps', id, 'output.md'), answer);
+      run.steps[id] = { ...step, status: 'submitted' };
+    }
+    run = await execute({ state, run, workflow: plan, lanes, profile });
+  }
+  assert.equal(run.state, 'awaiting_approval');
+  assert.equal(fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8'), 'host answer for synthesis');
+  assert.equal(run.steps['draft-claude'].lane, 'host');
+  assert.ok(!calls.includes('draft-claude'));
+});
+
+test('a host answer that should be JSON but is not fails the step', async () => {
+  const { state, brief } = workspace();
+  const { lanes } = fakeLanes({ available: { claude: false, codex: true } });
+  const profile = { lanes: { claude: { fallback: 'host' } } };
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes, profile });
+  fs.writeFileSync(path.join(runDir(state, run.id), 'steps', 'draft-claude', 'output.md'), 'draft');
+  run.steps['draft-claude'] = { ...run.steps['draft-claude'], status: 'submitted' };
+  run = await execute({ state, run, workflow: plan, lanes, profile });
+  assert.equal(run.state, 'waiting_host');
+  fs.writeFileSync(path.join(runDir(state, run.id), 'steps', 'critique-by-claude', 'output.md'), 'looks fine to me');
+  run.steps['critique-by-claude'] = { ...run.steps['critique-by-claude'], status: 'submitted' };
+  run = await execute({ state, run, workflow: plan, lanes, profile });
+  assert.equal(run.state, 'failed');
+  assert.match(run.error, /not JSON/);
+});
+
+test('an unavailable lane without a fallback fails clearly', async () => {
+  const { state, brief } = workspace();
+  const { lanes } = fakeLanes({ available: { claude: false, codex: true } });
+  const run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
+  assert.equal(run.state, 'failed');
+  assert.match(run.error, /claude is unavailable: fake: not signed in/);
+});
+
+test('the agent budget pauses the run, and a larger budget resumes it without repeating work', async () => {
+  const { state, brief } = workspace();
+  const { lanes, calls } = fakeLanes({ lossy: false });
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes, profile: { budget: { maxAgents: 3 } } });
+  assert.equal(run.state, 'paused_budget');
+  assert.equal(calls.length, 3);
+  run = await execute({ state, run, workflow: plan, lanes, profile: { budget: { maxAgents: 10 } } });
+  assert.equal(run.state, 'awaiting_approval');
+  assert.equal(calls.length, 6);
+});
+
+test('a failed step fails the run, and resuming retries only that step', async () => {
+  const { state, brief } = workspace();
+  const { lanes, calls } = fakeLanes({ failOnce: new Set(['draft-codex']), lossy: false });
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
+  assert.equal(run.state, 'failed');
+  assert.equal(run.steps['draft-claude'].status, 'done');
+  run = await execute({ state, run, workflow: plan, lanes });
+  assert.equal(run.state, 'awaiting_approval');
+  assert.equal(calls.filter((id) => id === 'draft-claude').length, 1);
+  assert.equal(calls.filter((id) => id === 'draft-codex').length, 2);
+  assert.equal(run.steps['draft-codex'].attempt, 2);
+});
+
+test('the parallel limit is respected', async () => {
+  const { state, brief } = workspace();
+  let active = 0;
+  let peak = 0;
+  const lane = {
+    async available() {
+      return { ok: true, detail: 'fake' };
+    },
+    async run({ role }) {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      active -= 1;
+      const json = role === 'critic' ? { verdict: 'sound', findings: [] } : role === 'loss-checker' ? { complete: true, losses: [] } : undefined;
+      return { ok: true, text: json ? JSON.stringify(json) : 'text', json };
+    },
+  };
+  const run = await execute({ state, run: start(state, brief), workflow: plan, lanes: { claude: lane, codex: lane }, profile: { budget: { maxParallel: 1 } } });
+  assert.equal(run.state, 'awaiting_approval');
+  assert.equal(peak, 1);
+});
+
+test('an interrupted attempt from a dead process is recovered and logged', () => {
+  const { state, brief } = workspace();
+  const run = start(state, brief);
+  fs.writeFileSync(path.join(runDir(state, run.id), 'active.json'), JSON.stringify({ pid: 999999, since: 'then' }));
+  const release = acquire(state, run.id);
+  release();
+  assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'events.ndjson'), 'utf8'), /recovered-interrupted-attempt/);
+});
+
+test('billed API keys and nested-session markers are removed from agent environments, whatever their case', () => {
+  const env = scrubEnv({ ANTHROPIC_API_KEY: 'a', openai_api_key: 'b', CODEX_API_KEY: 'c', CLAUDECODE: '1', PATH: 'p', HOME: 'h' });
+  assert.deepEqual(env, { PATH: 'p', HOME: 'h' });
+});

@@ -1,0 +1,17 @@
+{
+  "name": "crossexam",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Claude and Codex cross-examine each other's plans and findings, on your own subscriptions.",
+  "type": "module",
+  "bin": {
+    "crossexam": "bin/crossexam.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/engine.test.mjs test/lanes.test.mjs test/cli.test.mjs"
+  },
+  "license": "UNLICENSED"
+}
