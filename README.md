@@ -63,6 +63,31 @@ The test must bind its app server to `127.0.0.1` on `TEST_BROWSER_PORT`, use the
 
 Each attempt keeps its command receipts, redacted output and screenshot hashes. `resume` reuses a matching archived copy and refreshes Docker and browser evidence. If an attempt was interrupted, inspect `in-flight.json` and `resources.json` in the latest attempt. Reconcile the named Docker resources before clearing the markers and resuming.
 
+## Hunt
+
+```sh
+crossexam run hunt --target src --control control.json --cwd path/to/repo
+crossexam status <id>        # then read .crossexam/runs/<id>/findings.json
+```
+
+`hunt` splits the target into slices of at most `hunt.sliceFiles` files (default 10) or `hunt.sliceBytes` bytes (default 120 000), in path order. Pass your own `--slices slices.json` (`[{"name": "billing", "paths": ["src/billing"]}]`) to choose them. A fresh read-only hunter takes each slice, alternating Claude and Codex. A hunter cannot write files, so it returns its findings in its final message. Each finding is a claim, the file and lines, the mechanism in the code and a witness: the source of a failing test, or exact browser steps. A finding with no witness is rejected without spending a skeptic on it.
+
+Each remaining finding goes to a fresh skeptic from the other model family, whose job is to disprove it. Only findings the skeptic confirms survive. `findings.json` lists the surviving and rejected findings, each with the skeptic's reason. Hunt never runs a witness; running it is the next step.
+
+The control file proves the hunt can find something and can refuse something:
+
+```json
+{
+  "defects": [{ "id": "D1", "match": "off-by-one" }],
+  "falseFindings": [{ "id": "F1", "title": "…", "claim": "…", "file": "…", "lines": "1", "mechanism": "…", "severity": "important",
+                      "witness": { "kind": "failing-test", "content": "…" } }]
+}
+```
+
+You plant each `defects` entry in the target yourself. It counts as found when a surviving finding contains its `match` text. Each `falseFindings` entry goes to a skeptic mixed in with the real findings; if a skeptic confirms it, or no survivor matches a planted defect, the run fails and `findings.json` says which. Without `--control` the run finishes but records the control as "not run", and nothing shows that it can find a known defect.
+
+If a command line isn't signed in, route its lane with `--lane claude=host` (or `codex=host`). Each hunter and skeptic step is then written to a prompt file for you or a calling session to answer with `crossexam submit`.
+
 ## What it guarantees
 
 - **A fresh context per step.** No agent sees another's reasoning, only its written result.
@@ -70,6 +95,7 @@ Each attempt keeps its command receipts, redacted output and screenshot hashes. 
 - **Decisions you can answer with yes.** Each plan ends with numbered questions for you, and each comes with a recommended answer.
 - **Resumable.** A step reruns only if it failed or its prompt, schema, lane settings or folders changed. Editing a file an agent read doesn't rerun it yet. A crash, a budget pause or a gate only stops the run, and `resume` continues it. At a gate, `resume` reruns only the changed steps and stops there again. Earlier attempts keep their files, and their tokens count in the totals.
 - **Budgets.** A profile caps the number of agents, how many run at once, the minutes per agent and the minutes in total. Reaching a cap pauses the run. The report shows the tokens each command line reported, with the cached share apart.
+- **Pools.** A pool is one account's allowance, by default one per lane; give lanes the same `pool` name to share one. `budget.pools.<name>` can set `maxAgents`, `maxMinutes` (reserved before a step starts, at `agentMinutes` each) and `maxTokens`. Only one agent per pool is active at a time (`poolActive`, or `maxActive` per pool). The checks run before dispatch, for host steps too, and the report lists each pool's agents, time and tokens. If a command line reports a usage limit, the run pauses as `paused_limit`, steps queued on that pool never launch, and `resume` continues after the limit resets, reusing finished steps. Usage-limit messages are recognised by their wording, so a new wording would show as an ordinary failure.
 - **Read-only by default.** Claude gets only Read, Grep and Glob. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed.
 - **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. Approvals from earlier versions still work.
 - **Host steps.** When a command line isn't signed in, its steps can fall back to `host`. crossexam writes the prompt to a file, and you or another agent answers it with `crossexam submit`. A submitted answer is kept even if that command line signs in before the run resumes.
@@ -87,18 +113,21 @@ Each attempt keeps its command receipts, redacted output and screenshot hashes. 
     "claude": { "bin": "claude", "effort": "high", "fallback": "host" },
     "codex": { "bin": "codex", "effort": "high" }
   },
-  "budget": { "maxAgents": 8, "maxParallel": 2, "agentMinutes": 30, "totalMinutes": 150 }
+  "budget": {
+    "maxAgents": 8, "maxParallel": 2, "agentMinutes": 30, "totalMinutes": 150,
+    "pools": { "claude": { "maxAgents": 4, "maxMinutes": 90 } }
+  }
 }
 ```
 
 ## Status
 
-Version 0.1 includes `plan` and the first browser pass of `verify`. Tests use fake command lines. In the first live `plan` run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
+Version 0.1 includes `plan`, the first browser pass of `verify` and `hunt`. Tests use fake command lines; `hunt`, per-pool budgets and the usage-limit pause have not yet run against real Claude or Codex, and `verify` has not run against a real Docker daemon. In the first live `plan` run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
 
 Next:
 - **The files an agent read in the cache key**, so that editing them reruns the steps that read them.
 - **Sign-in checks that refuse an API-key login**, and Claude's reads logged so that its blind steps are checked too.
-- **`hunt`:** fresh hunters take slices of the app, alternating models. A skeptic from the other model tries to disprove each finding, and a finding survives only with a failing test or a reproduction. A planted defect is the control: a hunt that misses it fails.
+- **Running `hunt`'s witnesses:** a step that executes each surviving finding's failing test or browser steps and keeps the result. Today the witness is only read by a skeptic.
 - **Guards in code, for both models:** no writes outside the step's worktree, a scope check of every diff, and no `reset --hard`, `clean` or `branch -D`.
 - **`implement`, `repair` and `ship`:** a failing test first and the smallest change, then a pull request built from the receipts.
 - **An MCP adapter**, so that an agent can start runs and read reports without carrying the results in its context.
