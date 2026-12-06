@@ -17,7 +17,8 @@ Usage:
   crossexam resume [id]                 Continue a paused or failed run (default: the latest)
   crossexam status [id]                 Show one run's report, or list all runs
   crossexam pending [id]                List the steps waiting for a host
-  crossexam submit <id> <step> <file>   Fulfil a waiting host step with the contents of <file>
+  crossexam submit <id> <step> <file>   Fulfil a waiting host step with the contents of <file>,
+                                        optionally with --minutes and --tokens it took
   crossexam approve <id> --note <text>  Approve the waiting gate, in the approver's own words
   crossexam lanes                       Check which agent command lines are signed in
 
@@ -32,6 +33,8 @@ Options:
   --synthesizer <l>   The lane that synthesizes: claude (default) or codex
   --gate <name>       The gate to approve (default: the waiting one)
   --note <text>       The approver's words, recorded with the approval
+  --minutes <n>       With submit: how long the host step took
+  --tokens <n>        With submit: the tokens the host agent reported in total
 `;
 
 const { values: options, positionals } = parseArgs({
@@ -47,6 +50,8 @@ const { values: options, positionals } = parseArgs({
     synthesizer: { type: 'string' },
     gate: { type: 'string' },
     note: { type: 'string' },
+    minutes: { type: 'string' },
+    tokens: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -154,7 +159,20 @@ switch (command) {
     const step = run.steps[stepId];
     if (step?.status !== 'waiting_host') fail(`Step ${stepId} is not waiting for a host.`);
     fs.copyFileSync(path.resolve(file), path.join(runDir(state, run.id), 'steps', stepId, 'output.md'));
-    run.steps[stepId] = { ...step, status: 'submitted', submittedAt: iso() };
+    const measured = {};
+    for (const [name, value] of [['minutes', options.minutes], ['tokens', options.tokens]]) {
+      if (value === undefined) continue;
+      const number = Number(value);
+      if (!Number.isFinite(number) || number < 0) fail(`--${name} expects a number, not "${value}".`);
+      measured[name] = number;
+    }
+    run.steps[stepId] = {
+      ...step,
+      status: 'submitted',
+      submittedAt: iso(),
+      ...(measured.minutes !== undefined && { durationMs: Math.round(measured.minutes * 60000) }),
+      ...(measured.tokens !== undefined && { usage: { total: measured.tokens } }),
+    };
     saveRun(state, run);
     appendEvent(state, run.id, { type: 'step-submitted', id: stepId });
     writeReport(state, run);

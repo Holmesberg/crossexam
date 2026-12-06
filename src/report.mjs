@@ -4,7 +4,11 @@ import { writeText } from './util.mjs';
 
 const minutes = (ms) => (ms ? `${(ms / 60000).toFixed(1)} min` : '');
 const count = (value) => (value ?? 0).toLocaleString('en-US');
-const tokens = (usage) => (usage ? `${count(usage.input)} (${count(usage.cachedInput)} cached) / ${count(usage.output)}` : '');
+const tokens = (usage) => {
+  if (!usage) return '';
+  if (usage.input === undefined && usage.total !== undefined) return `${count(usage.total)} in all, as the host reported`;
+  return `${count(usage.input)} (${count(usage.cachedInput)} cached) / ${count(usage.output)}`;
+};
 
 const NEXT = {
   awaiting_approval: (run) => `Read the gate's files, then approve in your own words: \`crossexam approve ${run.id} --note "<your words>"\`, and \`crossexam resume ${run.id}\`.`,
@@ -24,8 +28,9 @@ export function renderReport(run) {
       input: sum.input + (step.usage?.input ?? 0),
       cachedInput: sum.cachedInput + (step.usage?.cachedInput ?? 0),
       output: sum.output + (step.usage?.output ?? 0),
+      host: sum.host + (step.usage?.input === undefined ? (step.usage?.total ?? 0) : 0),
     }),
-    { input: 0, cachedInput: 0, output: 0 },
+    { input: 0, cachedInput: 0, output: 0, host: 0 },
   );
   const gates = Object.entries(run.gates).map(
     ([name, gate]) => `- **${name}**: ${gate.status}${gate.note ? `, with the note "${gate.note}"` : ''}${gate.files ? `. Files: ${gate.files.join(', ')}` : ''}`,
@@ -33,7 +38,7 @@ export function renderReport(run) {
   return [
     `# crossexam run ${run.id}`,
     '',
-    `Workflow \`${run.workflow}\`. State **${run.state}**. Elapsed ${minutes(run.elapsedMs) || '0 min'}. Agents started: ${run.usage.agentsStarted}. Tokens reported: ${count(totals.input)} in, ${count(totals.cachedInput)} of them cached, and ${count(totals.output)} out.`,
+    `Workflow \`${run.workflow}\`. State **${run.state}**. Elapsed ${minutes(run.elapsedMs) || '0 min'}. Agents started: ${run.usage.agentsStarted}. Tokens reported: ${count(totals.input)} in, ${count(totals.cachedInput)} of them cached, and ${count(totals.output)} out.${totals.host ? ` Host steps reported ${count(totals.host)} more in all.` : ''}`,
     '',
     `**Next:** ${(NEXT[run.state] ?? (() => `\`crossexam resume ${run.id}\``))(run)}`,
     '',

@@ -60,6 +60,17 @@ test('a signed-out claude falls back to host steps that a person or agent fulfil
   assert.match(prompt, /Return only one JSON object/);
 });
 
+test('submit records the time and tokens a host step took, and rejects a bad number', () => {
+  const { dir, run } = setup(false);
+  const id = runId(run('run', 'plan', '--brief', 'brief.md').out);
+  fs.writeFileSync(path.join(dir, 'answer.md'), 'A plan from the host.');
+  assert.match(run('submit', id, 'draft-claude', 'answer.md', '--tokens', 'lots').out, /--tokens expects a number/);
+  assert.match(run('submit', id, 'draft-claude', 'answer.md', '--minutes', '35.2', '--tokens', '226282').out, /Continue with/);
+  const report = run('status', id).out;
+  assert.match(report, /\| draft-claude \| host \(for claude\) \| drafter \| submitted \| 35\.2 min \| 226,282 in all, as the host reported \|/);
+  assert.match(report, /Host steps reported 226,282 more in all\./);
+});
+
 test('lanes reports each command line\'s sign-in', () => {
   const { run } = setup(false);
   const out = run('lanes').out;
