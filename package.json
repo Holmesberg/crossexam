@@ -13,5 +13,5 @@
   "scripts": {
     "test": "node --test test/engine.test.mjs test/lanes.test.mjs test/cli.test.mjs"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }

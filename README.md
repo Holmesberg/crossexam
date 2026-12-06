@@ -72,3 +72,7 @@ Next:
 - **An MCP adapter**, so that an agent can start runs and read reports without carrying the results in its context.
 
 Run the tests with `npm test`.
+
+## License
+
+[Apache-2.0](LICENSE).
