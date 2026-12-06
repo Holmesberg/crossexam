@@ -35,6 +35,9 @@ Options:
   --repo <dir>        Application Git repository for verify
   --candidate <id>    Candidate commit for verify
   --without <id>      Revert this commit in verify's disposable copy (repeatable)
+  --target <path>     What hunt searches: a folder or file (repeatable; default: the working folder)
+  --slices <file>     Hunt: your own slices, JSON [{name, paths}]
+  --control <file>    Hunt: planted defects and false findings that the hunt must catch and refuse
   --journey <name>    Verification journey registered in the profile
   --lane <from=to>    Route one lane to another, such as claude=host (repeatable)
   --synthesizer <l>   The lane that synthesizes: claude (default) or codex
@@ -57,6 +60,9 @@ const { values: options, positionals } = parseArgs({
     candidate: { type: 'string' },
     without: { type: 'string', multiple: true },
     journey: { type: 'string' },
+    target: { type: 'string', multiple: true },
+    slices: { type: 'string' },
+    control: { type: 'string' },
     lane: { type: 'string', multiple: true },
     synthesizer: { type: 'string' },
     gate: { type: 'string' },
@@ -110,6 +116,7 @@ function summarize(run) {
   }
   if (run.state === 'waiting_host') console.log(`Waiting for a host: crossexam pending ${run.id}`);
   if (run.state === 'failed') console.log(run.error?.split('\n')[0]);
+  if (run.output?.findings && run.state === 'done') console.log(`Findings: ${run.output.findings} (${run.output.surviving} surviving, ${run.output.rejected} rejected, control ${run.output.control})`);
   if (run.output?.evidence && run.state === 'done') console.log(`Evidence: ${run.output.evidence}`);
 }
 
@@ -144,6 +151,11 @@ switch (command) {
       inputs: {
         brief: options.brief ? path.resolve(options.brief) : undefined,
         sources: (options.source ?? []).map((source) => path.resolve(source)),
+        ...(name === 'hunt' && {
+          targets: (options.target ?? []).map((target) => path.resolve(target)),
+          slicesFile: options.slices && path.resolve(options.slices),
+          controlFile: options.control && path.resolve(options.control),
+        }),
         ...(name === 'verify' && {
           repo: path.resolve(options.repo), candidate: options.candidate, without: options.without, journey: options.journey,
         }),

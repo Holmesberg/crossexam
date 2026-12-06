@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { huntAnswer } from './hunt-answers.mjs';
 
 const args = process.argv.slice(2);
 if (!args.length) process.exit(0); // node --test loads every file under test/
@@ -26,7 +27,7 @@ if (process.env.FAKE_FAIL) {
 }
 const seen = { prompt: prompt.length, billedKey: Boolean(process.env.OPENAI_API_KEY), args };
 const required = schema ? JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8')).required : [];
-const answer = required.includes('complete') ? { complete: true, losses: [] } : { verdict: 'sound', findings: [] };
+const answer = huntAnswer(required, prompt) ?? (required.includes('complete') ? { complete: true, losses: [] } : { verdict: 'sound', findings: [] });
 const final = schema ? JSON.stringify(answer) : `draft ${JSON.stringify(seen)}`;
 emit({ type: 'item.completed', item: { id: 'i-1', type: 'agent_message', text: final } });
 emit({ type: 'turn.completed', usage: { input_tokens: 200, cached_input_tokens: 80, output_tokens: 30 } });
