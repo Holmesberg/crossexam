@@ -30,6 +30,7 @@ const NEXT = {
   awaiting_approval: (run) => `Read the gate's files, then approve in your own words: \`crossexam approve ${run.id} --note "<your words>"\`, and \`crossexam resume ${run.id}\`.`,
   waiting_host: (run) => `Fulfil the waiting steps (\`crossexam pending ${run.id}\`), submit each, then \`crossexam resume ${run.id}\`.`,
   paused_budget: (run) => `Raise the budget in the profile or spec, then \`crossexam resume ${run.id}\`.`,
+  paused_limit: (run) => `A subscription reported its usage limit. Wait for it to reset, then \`crossexam resume ${run.id}\`; finished steps are reused.`,
   failed: (run) => `Read the error and the failed step's stderr.txt, fix the cause, then \`crossexam resume ${run.id}\`.`,
   done: () => 'Nothing. The run is finished.',
 };
@@ -75,6 +76,7 @@ export function renderReport(run, dir) {
     '',
     `**Next:** ${(NEXT[state] ?? (() => `\`crossexam resume ${run.id}\``))(run)}`,
     '',
+    ...(Object.keys(run.pools ?? {}).length ? ['## Pools', '', ...Object.entries(run.pools).map(([name, pool]) => `- **${name}**: ${pool.agentsStarted} started, ${minutes(pool.usedMs) || '0 min'}, tokens ${count(pool.tokens.input)} in (${count(pool.tokens.cachedInput)} cached) / ${count(pool.tokens.output)} out${pool.tokens.host ? `, ${count(pool.tokens.host)} from host steps` : ''}${pool.limit ? `. Usage limit: ${pool.limit.message}` : ''}`), ''] : []),
     '## Steps',
     '',
     '| Step | Lane | Role | Status | Time | Tokens in (cached) / out |',

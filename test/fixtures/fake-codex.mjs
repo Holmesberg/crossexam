@@ -16,6 +16,10 @@ const schema = args.includes('--output-schema');
 const emit = (event) => console.log(JSON.stringify(event));
 emit({ type: 'thread.started', thread_id: 't-1' });
 emit({ type: 'turn.started' });
+if (process.env.FAKE_LIMIT_CODEX) {
+  emit({ type: 'turn.failed', error: { message: process.env.FAKE_LIMIT_CODEX } });
+  process.exit(1);
+}
 if (process.env.FAKE_FAIL) {
   emit({ type: 'turn.failed', error: { message: 'usage limit reached' } });
   process.exit(1);

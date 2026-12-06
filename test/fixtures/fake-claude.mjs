@@ -7,6 +7,10 @@ if (args[0] === 'auth') {
   process.exit(0);
 }
 const prompt = fs.readFileSync(0, 'utf8');
+if (process.env.FAKE_LIMIT_CLAUDE) {
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: process.env.FAKE_LIMIT_CLAUDE, session_id: 's-limit', usage: { input_tokens: 5, output_tokens: 1 } }));
+  process.exit(1);
+}
 if (process.env.FAKE_FAIL) {
   console.log(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, result: 'stopped', session_id: 's-fail' }));
   process.exit(1);
