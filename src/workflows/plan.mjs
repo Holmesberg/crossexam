@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { otherLane } from '../lanes/index.mjs';
+import { laneName, otherLane } from '../lanes/index.mjs';
+import { blindnessText } from '../report.mjs';
 import { sha256 } from '../util.mjs';
 
 export const CRITIQUE_SCHEMA = {
@@ -58,8 +59,7 @@ const STYLE = 'Write plainly and compactly: every sentence carries information, 
 
 const title = (lane) => (lane === 'claude' ? 'Claude' : 'Codex');
 export const draftOrder = (runId) => (parseInt(sha256(runId).slice(0, 2), 16) % 2 ? ['codex', 'claude'] : ['claude', 'codex']);
-export const legend = (order) =>
-  `Draft A was ${title(order[0])}'s and Draft B was ${title(order[1])}'s. The synthesizer and the checker saw only the letters.`;
+export const legend = (order) => `Draft A was ${title(order[0])}'s and Draft B was ${title(order[1])}'s.`;
 
 export function preamble(profile = {}, sources = []) {
   const read = [...(profile.context ?? []), ...sources];
@@ -160,11 +160,11 @@ ${synthesis}
 
 ${anonymized(drafts, critiques, order)}`;
 
-export const revisionPrompt = (context, synthesis, losses) => `${context}
+export const revisionPrompt = (context, synthesis, losses, drafts, critiques, order) => `${context}
 
 # Your task: revise the synthesis
 
-A checker compared the synthesis below with the drafts and critiques it merged, and reported the losses listed after it. For each loss, check it against the sources and the repository. Integrate each one that holds, or add it to "Left out" with the reason it doesn't. Return the whole revised plan with the same sections. ${STYLE}
+A checker compared the synthesis below with the drafts and critiques it merged, and reported the losses listed after it. The drafts and critiques follow the losses, labelled A and B so that neither author is known. Everything you need from them is here, so don't look for them elsewhere. For each loss, check it against these sources and the repository. Integrate each one that holds, or add it to "Left out" with the reason it doesn't. Return the whole revised plan with the same sections. ${STYLE}
 
 # Synthesis
 
@@ -172,7 +172,9 @@ ${synthesis}
 
 # Reported losses
 
-${JSON.stringify(losses, null, 2)}`;
+${JSON.stringify(losses, null, 2)}
+
+${anonymized(drafts, critiques, order)}`;
 
 export function renderLoss(check, checker, order) {
   const lines = [`# Loss check by ${title(checker)}`, ''];
@@ -214,23 +216,43 @@ export default {
     const order = draftOrder(ctx.run.id);
     const lead = ctx.run.spec.synthesizer === 'codex' ? 'codex' : 'claude';
     const checker = otherLane(lead);
+    const authored = lanes.flatMap((lane) => [`draft-${lane}`, `critique-by-${lane}`]);
     let synthesis = await ctx.agent({
       id: 'synthesis',
       lane: lead,
       role: 'synthesizer',
       prompt: synthesisPrompt(context, briefText, drafts, critiques, order),
+      blind: authored,
     });
+    const blind = [['synthesis', synthesis]];
     const loss = await ctx.agent({
       id: 'loss-check',
       lane: checker,
       role: 'loss-checker',
       prompt: lossPrompt(context, drafts, critiques, synthesis.text, order),
       schema: LOSS_SCHEMA,
+      blind: authored,
     });
+    blind.push(['loss-check', loss]);
     if (!loss.json.complete && loss.json.losses.length) {
-      synthesis = await ctx.agent({ id: 'revision', lane: lead, role: 'reviser', prompt: revisionPrompt(context, synthesis.text, loss.json.losses) });
+      synthesis = await ctx.agent({
+        id: 'revision',
+        lane: lead,
+        role: 'reviser',
+        prompt: revisionPrompt(context, synthesis.text, loss.json.losses, drafts, critiques, order),
+        blind: authored,
+      });
+      blind.push(['revision', synthesis]);
     }
-    ctx.write('synthesis.md', `${synthesis.text.trimEnd()}\n\n---\n\n${legend(order)} ${title(lead)} synthesized, and ${title(checker)} checked for losses.\n`);
+    const who = (id) => {
+      const step = ctx.run.steps[id];
+      return step.lane === step.wanted ? laneName(step.lane) : `${laneName(step.lane)} for ${laneName(step.wanted)}`;
+    };
+    const seen = blind.map(([id, result]) => `- ${id} (${who(id)}): ${blindnessText(result.blindness)}.`);
+    ctx.write(
+      'synthesis.md',
+      `${synthesis.text.trimEnd()}\n\n---\n\n${legend(order)} ${title(lead)} synthesized, and ${title(checker)} checked for losses. These steps saw the drafts only as A and B, and crossexam checked their command logs for the run's files:\n\n${seen.join('\n')}\n`,
+    );
     ctx.write('loss-check.md', renderLoss(loss.json, checker, order));
     await ctx.gate('plan', { files: ['synthesis.md', 'loss-check.md'] });
     return { synthesis: ctx.file('synthesis.md') };

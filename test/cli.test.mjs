@@ -37,7 +37,9 @@ test('run, approve with the approver\'s words, and resume to done', () => {
   assert.equal(started.code, 0, started.out);
   assert.match(started.out, /awaiting_approval/);
   const id = runId(started.out);
-  assert.match(run('resume', id).out, /waits for approval/);
+  const again = run('resume', id);
+  assert.match(again.out, /waits for approval of gate plan/);
+  assert.match(again.out, /: awaiting_approval\./);
   assert.match(run('approve', id).out, /needs --note/);
   assert.match(run('approve', id, '--note', 'Looks right, go ahead.').out, /Approved gate plan/);
   const resumed = run('resume', id);

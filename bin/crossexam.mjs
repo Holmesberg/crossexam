@@ -14,7 +14,8 @@ const HELP = `crossexam: Claude and Codex cross-examine each other's plans and f
 
 Usage:
   crossexam run <workflow> [options]    Start a run. Workflows: ${Object.keys(workflows).join(', ')}
-  crossexam resume [id]                 Continue a paused or failed run (default: the latest)
+  crossexam resume [id]                 Continue a paused or failed run (default: the latest). At a gate,
+                                        rerun only the steps whose inputs changed, then stop there again
   crossexam status [id]                 Show one run's report, or list all runs
   crossexam pending [id]                List the steps waiting for a host
   crossexam submit <id> <step> <file>   Fulfil a waiting host step with the contents of <file>,
@@ -129,7 +130,9 @@ switch (command) {
   case 'resume': {
     const run = loadRun(state, rest[0]);
     if (run.state === 'done') fail(`Run ${run.id} is already done.`);
-    if (run.state === 'awaiting_approval') fail(`Run ${run.id} waits for approval: crossexam approve ${run.id} --note "<your words>"`);
+    if (run.state === 'awaiting_approval') {
+      console.log(`Run ${run.id} waits for approval of gate ${run.pause?.gate}. Rechecking the steps before it: only those whose inputs changed run again.`);
+    }
     if (options.lane) run.spec.laneOverrides = { ...run.spec.laneOverrides, ...routes(options.lane) };
     const { profile } = loadProfile(options.profile ?? run.spec.profileFile ?? undefined);
     await go(run, profile);

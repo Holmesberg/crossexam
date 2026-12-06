@@ -3,13 +3,19 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const BILLED_KEYS = [
+export const BILLED_ROUTES = [
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'AWS_BEARER_TOKEN_BEDROCK',
   'OPENAI_API_KEY',
+  'OPENAI_BASE_URL',
   'CODEX_API_KEY',
   'AZURE_OPENAI_API_KEY',
 ];
+const CREDENTIALS = ['GH_TOKEN', 'GITHUB_TOKEN'];
 const NESTED_KEYS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'];
 
 export const iso = () => new Date().toISOString();
@@ -36,7 +42,7 @@ export function newId(workflow, now = new Date()) {
 }
 
 export function scrubEnv(env = process.env) {
-  const drop = new Set([...BILLED_KEYS, ...NESTED_KEYS]);
+  const drop = new Set([...BILLED_ROUTES, ...CREDENTIALS, ...NESTED_KEYS]);
   return Object.fromEntries(Object.entries(env).filter(([key]) => !drop.has(key.toUpperCase())));
 }
 

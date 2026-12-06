@@ -57,6 +57,7 @@ export function parseCodex(stdout, lastMessage, schema) {
 export function codexLane() {
   const bin = (config) => config.bin ?? findBin('codex');
   return {
+    logsCommands: true,
     async available(config = {}) {
       const executable = bin(config);
       if (!executable) return { ok: false, detail: 'codex was not found; set lanes.codex.bin or CROSSEXAM_CODEX_BIN' };

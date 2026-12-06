@@ -10,6 +10,15 @@ const tokens = (usage) => {
   return `${count(usage.input)} (${count(usage.cachedInput)} cached) / ${count(usage.output)}`;
 };
 
+export function blindnessText(blindness) {
+  if (!blindness) return 'not checked';
+  if (!blindness.checked) return `not checked: ${blindness.reason}`;
+  if (blindness.opened.length) return "its log shows it opening the run's files, so it may have known who wrote what";
+  return `its log shows no look at the run's files${blindness.unchecked ? `, apart from names its prompt already contains, which weren't searched for: ${blindness.unchecked.join(', ')}` : ''}`;
+}
+
+const attemptsOf = (step) => [...(step.attempts ?? []), step];
+
 const NEXT = {
   awaiting_approval: (run) => `Read the gate's files, then approve in your own words: \`crossexam approve ${run.id} --note "<your words>"\`, and \`crossexam resume ${run.id}\`.`,
   waiting_host: (run) => `Fulfil the waiting steps (\`crossexam pending ${run.id}\`), submit each, then \`crossexam resume ${run.id}\`.`,
@@ -21,9 +30,18 @@ const NEXT = {
 export function renderReport(run) {
   const rows = Object.entries(run.steps).map(
     ([id, step]) =>
-      `| ${id} | ${step.lane}${step.wanted && step.wanted !== step.lane ? ` (for ${step.wanted})` : ''} | ${step.role} | ${step.status} | ${minutes(step.durationMs)} | ${tokens(step.usage)} |`,
+      `| ${id} | ${step.lane}${step.wanted && step.wanted !== step.lane ? ` (for ${step.wanted})` : ''} | ${step.role} | ${step.status}${step.attempts?.length ? `, attempt ${step.attempts.length + 1}` : ''} | ${minutes(step.durationMs)} | ${tokens(step.usage)} |`,
   );
-  const totals = Object.values(run.steps).reduce(
+  const earlier = Object.entries(run.steps).flatMap(([id, step]) =>
+    (step.attempts ?? []).map(
+      (attempt, index) =>
+        `- ${id}, attempt ${index + 1}: ${attempt.status}${attempt.durationMs ? `, ${minutes(attempt.durationMs)}` : ''}${attempt.usage ? `, tokens ${tokens(attempt.usage)}` : ''}${attempt.blindness ? `; ${blindnessText(attempt.blindness)}` : ''}${attempt.error ? `. ${attempt.error.split('\n')[0].slice(0, 200)}` : ''}`,
+    ),
+  );
+  const blind = Object.entries(run.steps)
+    .filter(([, step]) => step.blindness)
+    .map(([id, step]) => `- ${id}: ${blindnessText(step.blindness)}.`);
+  const totals = Object.values(run.steps).flatMap(attemptsOf).reduce(
     (sum, step) => ({
       input: sum.input + (step.usage?.input ?? 0),
       cachedInput: sum.cachedInput + (step.usage?.cachedInput ?? 0),
@@ -48,6 +66,8 @@ export function renderReport(run) {
     '|---|---|---|---|---|---|',
     ...rows,
     '',
+    ...(earlier.length ? ['## Earlier attempts', '', 'Their files are under each step\'s `attempts` folder, and their tokens are in the totals above.', '', ...earlier, ''] : []),
+    ...(blind.length ? ['## Blind steps', '', "These steps weren't told who wrote what. crossexam searched their command logs for the run's files:", '', ...blind, ''] : []),
     ...(gates.length ? ['## Gates', '', ...gates, ''] : []),
     ...(run.error ? ['## Error', '', '```', run.error.split('\n').slice(0, 8).join('\n'), '```', ''] : []),
   ].join('\n');

@@ -62,6 +62,49 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
   const save = () => saveRun(state, run);
   const log = (event) => appendEvent(state, run.id, event);
   const stepDir = (id) => path.join(dir, 'steps', id);
+  const slash = (text) => text.toLowerCase().replace(/\\+/g, '/');
+  const root = slash(path.resolve(state));
+  const drive = root.match(/^([a-z]):(\/.*)$/);
+  const markers = [root, ...(drive ? [`/${drive[1]}${drive[2]}`] : []), `${root.split('/').at(-1)}/runs/`, slash(run.id)];
+  const reveals = (blind) => [...new Set([...markers, ...(Array.isArray(blind) ? blind.map(slash) : [])])];
+
+  function blindness(folder, lane, prompt, blind) {
+    if (lane === 'host') return { checked: false, reason: 'answered outside crossexam' };
+    if (!lanes[lane]?.logsCommands) return { checked: false, reason: `the ${lane} lane doesn't log the agent's commands` };
+    const file = path.join(folder, 'stdout.txt');
+    if (!fs.existsSync(file)) return { checked: false, reason: 'no command log was kept' };
+    const text = slash(fs.readFileSync(file, 'utf8'));
+    const shown = slash(prompt);
+    const all = reveals(blind);
+    const unchecked = all.filter((marker) => shown.includes(marker));
+    const hits = [];
+    for (const marker of all.filter((item) => !unchecked.includes(item))) {
+      for (let at = text.indexOf(marker), found = 0; at >= 0 && found < 50; at = text.indexOf(marker, at + 1), found += 1) hits.push([at, at + marker.length]);
+    }
+    const places = [];
+    for (const [start, end] of hits.sort((a, b) => a[0] - b[0])) {
+      const last = places.at(-1);
+      if (last && start <= last[1] + 200) last[1] = Math.max(last[1], end);
+      else places.push([start, end]);
+    }
+    const opened = places.slice(0, 3).map(([start, end]) => text.slice(Math.max(0, start - 80), Math.min(end + 80, start + 400)));
+    return { checked: true, opened, ...(places.length > 3 && { places: places.length }), ...(unchecked.length && { unchecked }) };
+  }
+
+  function setAside(id, record, blind) {
+    if (!record || record.status === 'waiting_host') return record?.attempts ?? [];
+    const { attempts = [], ...previous } = record;
+    const folder = stepDir(id);
+    const target = path.join(folder, 'attempts', String(attempts.length + 1));
+    if (fs.existsSync(folder)) {
+      fs.mkdirSync(target, { recursive: true });
+      for (const name of fs.readdirSync(folder)) if (name !== 'attempts') fs.renameSync(path.join(folder, name), path.join(target, name));
+    }
+    const promptFile = path.join(target, 'prompt.md');
+    if (blind && !previous.blindness && fs.existsSync(promptFile)) previous.blindness = blindness(target, previous.lane, fs.readFileSync(promptFile, 'utf8'), blind);
+    log({ type: 'attempt-kept', id, attempt: attempts.length + 1, status: previous.status });
+    return [...attempts, previous];
+  }
 
   async function resolveLane(wanted) {
     const routed = run.spec.laneOverrides?.[wanted];
@@ -88,15 +131,16 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     return { text: JSON.stringify(json, null, 2), json };
   }
 
-  function hostStep({ id, hash, wanted, role, prompt, schema }) {
+  function hostStep({ id, hash, wanted, role, prompt, schema, blind }) {
     const record = run.steps[id];
     if (record?.hash === hash && record.status === 'submitted') {
       const result = finishFromFiles(id, schema);
-      run.steps[id] = { ...record, status: 'done', finishedAt: iso() };
+      run.steps[id] = { ...record, status: 'done', finishedAt: iso(), ...(blind && { blindness: blindness(stepDir(id), 'host', prompt) }) };
       save();
       log({ type: 'step-done', id, lane: 'host' });
-      return { ...result, lane: 'host' };
+      return { ...result, lane: 'host', blindness: run.steps[id].blindness };
     }
+    const attempts = setAside(id, record, blind);
     const schemaNote = schema
       ? `\n\n# Output format\n\nReturn only one JSON object that matches this schema, with no other text:\n\n\`\`\`json\n${JSON.stringify(schema, null, 2)}\n\`\`\`\n`
       : '';
@@ -109,7 +153,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       schema: Boolean(schema),
       instructions: `Run prompt.md as a fresh ${wanted} agent with no other context, save its final answer to a file, then: crossexam submit ${run.id} ${id} <file>`,
     });
-    run.steps[id] = { status: 'waiting_host', hash, wanted, lane: 'host', role, requestedAt: iso() };
+    run.steps[id] = { status: 'waiting_host', hash, wanted, lane: 'host', role, ...(attempts.length && { attempts }), requestedAt: iso() };
     save();
     log({ type: 'step-waiting-host', id, wanted });
     throw new Pause('waiting_host', { steps: [id] });
@@ -132,7 +176,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     write: (name, text) => writeText(path.join(dir, name), text),
     read: (name) => fs.readFileSync(path.join(dir, name), 'utf8'),
 
-    async agent({ id, lane: wanted, role, prompt, schema, sandbox = 'read-only', cwd, addDirs = [] }) {
+    async agent({ id, lane: wanted, role, prompt, schema, sandbox = 'read-only', cwd, addDirs = [], blind = false }) {
       if (!STEP_ID.test(id)) throw new Error(`Step id "${id}" must be lowercase letters, digits and hyphens.`);
       const config = profile.lanes?.[wanted] ?? {};
       const workdir = cwd ?? run.spec.cwd ?? process.cwd();
@@ -142,17 +186,22 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       );
       const record = run.steps[id];
       if (record?.hash === hash && record.status === 'done') {
-        return { ...finishFromFiles(id, schema), lane: record.lane, cached: true };
+        if (blind && !record.blindness) {
+          record.blindness = blindness(stepDir(id), record.lane, prompt, blind);
+          save();
+        }
+        return { ...finishFromFiles(id, schema), lane: record.lane, cached: true, blindness: record.blindness };
       }
-      if (record?.hash === hash && record.status === 'submitted') return hostStep({ id, hash, wanted, role, prompt, schema });
+      if (record?.hash === hash && record.status === 'submitted') return hostStep({ id, hash, wanted, role, prompt, schema, blind });
       const lane = await resolveLane(wanted);
-      if (lane === 'host') return hostStep({ id, hash, wanted, role, prompt, schema });
+      if (lane === 'host') return hostStep({ id, hash, wanted, role, prompt, schema, blind });
       await acquireSlot();
       try {
         const limit = overBudget();
         if (limit) throw new Pause('paused_budget', { reason: limit, step: id });
         run.usage.agentsStarted += 1;
-        run.steps[id] = { status: 'running', hash, wanted, lane, role, attempt: (record?.attempt ?? 0) + 1, startedAt: iso() };
+        const attempts = setAside(id, run.steps[id], blind);
+        run.steps[id] = { status: 'running', hash, wanted, lane, role, attempt: attempts.length + 1, ...(attempts.length && { attempts }), startedAt: iso() };
         save();
         writeText(path.join(stepDir(id), 'prompt.md'), prompt);
         log({ type: 'step-start', id, lane, role });
@@ -184,11 +233,12 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
           usage: result.usage,
           session: result.session,
           error: result.ok ? undefined : result.error,
+          ...(blind && result.ok && { blindness: blindness(stepDir(id), lane, prompt, blind) }),
         };
         save();
         log({ type: result.ok ? 'step-done' : 'step-failed', id, lane, error: result.error });
         if (!result.ok) throw new Error(`Step ${id} failed on ${lane}: ${result.error}`);
-        return { text: result.text, json: result.json, lane };
+        return { text: result.text, json: result.json, lane, blindness: run.steps[id].blindness };
       } finally {
         releaseSlot();
       }

@@ -16,17 +16,21 @@ function workspace() {
   return { state: path.join(dir, 'state'), brief, dir };
 }
 
-function fakeLanes({ available = { claude: true, codex: true }, failOnce = new Set(), lossy = true } = {}) {
+function fakeLanes({ available = { claude: true, codex: true }, failOnce = new Set(), lossy = true, logs = {} } = {}) {
   const calls = [];
   const make = (name) => ({
+    ...(name === 'codex' && { logsCommands: true }),
     async available() {
       return available[name] ? { ok: true, detail: 'fake' } : { ok: false, detail: 'fake: not signed in' };
     },
-    async run({ id, role }) {
+    async run({ id, role, stepDir }) {
       calls.push(id);
+      fs.mkdirSync(stepDir, { recursive: true });
+      fs.writeFileSync(path.join(stepDir, 'stdout.txt'), logs[id] ? logs[id]({ stepDir }) : `${name} ran ${id}`);
       if (failOnce.has(id)) {
         failOnce.delete(id);
-        return { ok: false, error: 'fake failure', meta: { durationMs: 1 } };
+        fs.writeFileSync(path.join(stepDir, 'stderr.txt'), 'fake failure');
+        return { ok: false, error: 'fake failure', usage: { input: 7, output: 1 }, meta: { durationMs: 1 } };
       }
       const usage = { input: 10, output: 5 };
       if (role === 'critic') {
@@ -54,10 +58,11 @@ test('plan runs both drafts, both critiques, a synthesis, a loss check and a rev
   assert.equal(run.state, 'awaiting_approval');
   assert.deepEqual([...calls].sort(), ['critique-by-claude', 'critique-by-codex', 'draft-claude', 'draft-codex', 'loss-check', 'revision', 'synthesis'].sort());
   assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8'), /^claude reviser for revision\n\n---\n\nDraft A was/);
-  for (const step of ['synthesis', 'loss-check']) {
+  for (const step of ['synthesis', 'loss-check', 'revision']) {
     const prompt = fs.readFileSync(path.join(runDir(state, run.id), 'steps', step, 'prompt.md'), 'utf8');
     assert.match(prompt, /# Draft A\n/);
     assert.match(prompt, /# Draft B\n/);
+    assert.match(prompt, /# Critique of Draft A, by the author of Draft B\n/);
     assert.doesNotMatch(prompt, /Draft by|critique of Claude|critique of Codex/i);
   }
   assert.doesNotMatch(fs.readFileSync(path.join(runDir(state, run.id), 'steps', 'critique-by-claude', 'prompt.md'), 'utf8'), /drafted by (Claude|Codex)/);
@@ -176,6 +181,63 @@ test('a failed step fails the run, and resuming retries only that step', async (
   assert.equal(calls.filter((id) => id === 'draft-claude').length, 1);
   assert.equal(calls.filter((id) => id === 'draft-codex').length, 2);
   assert.equal(run.steps['draft-codex'].attempt, 2);
+  assert.equal(run.steps['draft-codex'].attempts[0].status, 'failed');
+  assert.equal(fs.readFileSync(path.join(runDir(state, run.id), 'steps', 'draft-codex', 'attempts', '1', 'stderr.txt'), 'utf8'), 'fake failure');
+  const report = renderReport(run);
+  assert.match(report, /Tokens reported: 67 in, 0 of them cached, and 31 out\./);
+  assert.match(report, /- draft-codex, attempt 1: failed, .*fake failure/);
+});
+
+test('at a gate, a step whose inputs changed reruns alone, and its earlier attempt is kept', async () => {
+  const { state, brief } = workspace();
+  const { lanes, calls } = fakeLanes();
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
+  assert.equal(run.state, 'awaiting_approval');
+  run.steps.revision.hash = 'from an older prompt';
+  run = await execute({ state, run, workflow: plan, lanes });
+  assert.equal(run.state, 'awaiting_approval');
+  assert.equal(calls.length, 8);
+  assert.equal(calls.at(-1), 'revision');
+  assert.equal(run.steps.revision.attempts.length, 1);
+  assert.ok(fs.existsSync(path.join(runDir(state, run.id), 'steps', 'revision', 'attempts', '1', 'output.md')));
+});
+
+test("blind steps are checked against their command logs for the run's files", async () => {
+  const { state, brief } = workspace();
+  const { lanes } = fakeLanes({
+    logs: {
+      synthesis: () => 'read the repository',
+      revision: ({ stepDir }) => `Get-Content ${path.join(path.dirname(stepDir), 'draft-claude', 'output.md')}`,
+    },
+  });
+  const run = await execute({ state, run: start(state, brief, { synthesizer: 'codex' }), workflow: plan, lanes });
+  assert.equal(run.state, 'awaiting_approval');
+  assert.equal(run.steps.synthesis.blindness.checked, true);
+  assert.deepEqual(run.steps.synthesis.blindness.opened, []);
+  assert.equal(run.steps.revision.blindness.opened.length, 1);
+  assert.equal(run.steps['loss-check'].blindness.checked, false);
+  const footer = fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8');
+  assert.match(footer, /- synthesis \(Codex\): its log shows no look at the run's files, apart from names its prompt already contains, which weren't searched for: draft-claude, draft-codex\./);
+  assert.match(footer, /- loss-check \(Claude\): not checked: the claude lane doesn't log the agent's commands\./);
+  assert.match(footer, /- revision \(Codex\): its log shows it opening the run's files/);
+  assert.match(renderReport(run), /## Blind steps/);
+});
+
+test('a run path that the prompt itself contains is not counted as a look at the run', async () => {
+  const { state, brief } = workspace();
+  fs.writeFileSync(brief, `# Brief\n\nKeep the state in ${path.resolve(state)}.\n`);
+  const { lanes } = fakeLanes({ lossy: false, logs: { synthesis: () => `quoted the brief: ${path.resolve(state)}` } });
+  const run = await execute({ state, run: start(state, brief, { synthesizer: 'codex' }), workflow: plan, lanes });
+  assert.deepEqual(run.steps.synthesis.blindness.opened, []);
+  assert.ok(run.steps.synthesis.blindness.unchecked.includes(path.resolve(state).toLowerCase().replace(/\\+/g, '/')));
+});
+
+test('a relative listing that shows an authored folder counts as a look at the run', async () => {
+  const { state, brief } = workspace();
+  const { lanes } = fakeLanes({ lossy: false, logs: { synthesis: () => 'rg --files ..\nruns\\x\\steps\\critique-by-claude\\output.json' } });
+  const run = await execute({ state, run: start(state, brief, { synthesizer: 'codex' }), workflow: plan, lanes });
+  assert.equal(run.steps.synthesis.blindness.opened.length, 1);
+  assert.match(run.steps.synthesis.blindness.opened[0], /critique-by-claude/);
 });
 
 test('the parallel limit is respected', async () => {
@@ -223,7 +285,18 @@ test('the report separates cached input from the rest', () => {
   assert.match(report, /\| 1,224,487 \(1,123,584 cached\) \/ 10,554 \|/);
 });
 
-test('billed API keys and nested-session markers are removed from agent environments, whatever their case', () => {
-  const env = scrubEnv({ ANTHROPIC_API_KEY: 'a', openai_api_key: 'b', CODEX_API_KEY: 'c', CLAUDECODE: '1', PATH: 'p', HOME: 'h' });
+test('billed routes, GitHub tokens and nested-session markers are removed from agent environments, whatever their case', () => {
+  const env = scrubEnv({
+    ANTHROPIC_API_KEY: 'a',
+    openai_api_key: 'b',
+    CODEX_API_KEY: 'c',
+    ANTHROPIC_BASE_URL: 'u',
+    CLAUDE_CODE_USE_BEDROCK: '1',
+    OPENAI_BASE_URL: 'o',
+    GH_TOKEN: 'g',
+    CLAUDECODE: '1',
+    PATH: 'p',
+    HOME: 'h',
+  });
   assert.deepEqual(env, { PATH: 'p', HOME: 'h' });
 });
