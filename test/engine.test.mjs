@@ -113,6 +113,22 @@ test('an unavailable lane with a host fallback waits for submitted answers and t
   assert.ok(!calls.includes('draft-claude'));
 });
 
+test('a submitted host answer is used even when its lane has since signed in', async () => {
+  const { state, brief } = workspace();
+  const signedOut = fakeLanes({ available: { claude: false, codex: true }, lossy: false });
+  const profile = { lanes: { claude: { fallback: 'host' } } };
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes: signedOut.lanes, profile });
+  assert.deepEqual(run.pause.steps, ['draft-claude']);
+  fs.writeFileSync(path.join(runDir(state, run.id), 'steps', 'draft-claude', 'output.md'), 'host draft');
+  run.steps['draft-claude'] = { ...run.steps['draft-claude'], status: 'submitted' };
+  const signedIn = fakeLanes({ lossy: false });
+  run = await execute({ state, run, workflow: plan, lanes: signedIn.lanes, profile });
+  assert.equal(run.steps['draft-claude'].lane, 'host');
+  assert.ok(!signedIn.calls.includes('draft-claude'));
+  assert.ok(signedIn.calls.includes('critique-by-claude'));
+  assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'steps', 'critique-by-codex', 'prompt.md'), 'utf8'), /host draft/);
+});
+
 test('a host answer that should be JSON but is not fails the step', async () => {
   const { state, brief } = workspace();
   const { lanes } = fakeLanes({ available: { claude: false, codex: true } });

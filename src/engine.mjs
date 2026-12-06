@@ -144,6 +144,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       if (record?.hash === hash && record.status === 'done') {
         return { ...finishFromFiles(id, schema), lane: record.lane, cached: true };
       }
+      if (record?.hash === hash && record.status === 'submitted') return hostStep({ id, hash, wanted, role, prompt, schema });
       const lane = await resolveLane(wanted);
       if (lane === 'host') return hostStep({ id, hash, wanted, role, prompt, schema });
       await acquireSlot();
