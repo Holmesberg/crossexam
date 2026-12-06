@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { execute } from '../src/engine.mjs';
+import { renderReport } from '../src/report.mjs';
 import { acquire, createRun, runDir } from '../src/store.mjs';
 import { scrubEnv } from '../src/util.mjs';
 import plan from '../src/workflows/plan.mjs';
@@ -206,6 +207,20 @@ test('an interrupted attempt from a dead process is recovered and logged', () =>
   const release = acquire(state, run.id);
   release();
   assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'events.ndjson'), 'utf8'), /recovered-interrupted-attempt/);
+});
+
+test('the report separates cached input from the rest', () => {
+  const report = renderReport({
+    id: 'r',
+    workflow: 'plan',
+    state: 'waiting_host',
+    elapsedMs: 60000,
+    usage: { agentsStarted: 1 },
+    steps: { 'draft-codex': { lane: 'codex', role: 'drafter', status: 'done', durationMs: 60000, usage: { input: 1224487, cachedInput: 1123584, output: 10554 } } },
+    gates: {},
+  });
+  assert.match(report, /1,224,487 in, 1,123,584 of them cached, and 10,554 out/);
+  assert.match(report, /\| 1,224,487 \(1,123,584 cached\) \/ 10,554 \|/);
 });
 
 test('billed API keys and nested-session markers are removed from agent environments, whatever their case', () => {

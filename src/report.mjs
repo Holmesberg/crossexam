@@ -3,7 +3,8 @@ import { runDir } from './store.mjs';
 import { writeText } from './util.mjs';
 
 const minutes = (ms) => (ms ? `${(ms / 60000).toFixed(1)} min` : '');
-const tokens = (usage) => (usage ? `${usage.input ?? 0} / ${usage.output ?? 0}` : '');
+const count = (value) => (value ?? 0).toLocaleString('en-US');
+const tokens = (usage) => (usage ? `${count(usage.input)} (${count(usage.cachedInput)} cached) / ${count(usage.output)}` : '');
 
 const NEXT = {
   awaiting_approval: (run) => `Read the gate's files, then approve in your own words: \`crossexam approve ${run.id} --note "<your words>"\`, and \`crossexam resume ${run.id}\`.`,
@@ -19,8 +20,12 @@ export function renderReport(run) {
       `| ${id} | ${step.lane}${step.wanted && step.wanted !== step.lane ? ` (for ${step.wanted})` : ''} | ${step.role} | ${step.status} | ${minutes(step.durationMs)} | ${tokens(step.usage)} |`,
   );
   const totals = Object.values(run.steps).reduce(
-    (sum, step) => ({ input: sum.input + (step.usage?.input ?? 0), output: sum.output + (step.usage?.output ?? 0) }),
-    { input: 0, output: 0 },
+    (sum, step) => ({
+      input: sum.input + (step.usage?.input ?? 0),
+      cachedInput: sum.cachedInput + (step.usage?.cachedInput ?? 0),
+      output: sum.output + (step.usage?.output ?? 0),
+    }),
+    { input: 0, cachedInput: 0, output: 0 },
   );
   const gates = Object.entries(run.gates).map(
     ([name, gate]) => `- **${name}**: ${gate.status}${gate.note ? `, with the note "${gate.note}"` : ''}${gate.files ? `. Files: ${gate.files.join(', ')}` : ''}`,
@@ -28,13 +33,13 @@ export function renderReport(run) {
   return [
     `# crossexam run ${run.id}`,
     '',
-    `Workflow \`${run.workflow}\`. State **${run.state}**. Elapsed ${minutes(run.elapsedMs) || '0 min'}. Agents started: ${run.usage.agentsStarted}. Tokens reported, in / out: ${totals.input} / ${totals.output}.`,
+    `Workflow \`${run.workflow}\`. State **${run.state}**. Elapsed ${minutes(run.elapsedMs) || '0 min'}. Agents started: ${run.usage.agentsStarted}. Tokens reported: ${count(totals.input)} in, ${count(totals.cachedInput)} of them cached, and ${count(totals.output)} out.`,
     '',
     `**Next:** ${(NEXT[run.state] ?? (() => `\`crossexam resume ${run.id}\``))(run)}`,
     '',
     '## Steps',
     '',
-    '| Step | Lane | Role | Status | Time | Tokens in / out |',
+    '| Step | Lane | Role | Status | Time | Tokens in (cached) / out |',
     '|---|---|---|---|---|---|',
     ...rows,
     '',
