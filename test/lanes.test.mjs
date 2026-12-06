@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,4 +96,12 @@ test('the lanes refuse sandboxes they should never run', () => {
   assert.throws(() => codexArgs({ sandbox: 'danger-full-access', cwd: '.', lastMessageFile: 'x' }), /refuses/);
   assert.throws(() => claudeArgs({ sandbox: 'workspace-write' }), /read-only/);
   assert.ok(!claudeArgs({ sandbox: 'read-only' }).some((arg) => /dangerously/.test(arg)));
+});
+
+test('fake CLIs exit at once when node --test loads them as test files', () => {
+  for (const name of ['fake-claude.mjs', 'fake-codex.mjs', 'fake-docker.mjs']) {
+    const result = spawnSync(process.execPath, [path.join(fixtures, name)], { input: undefined, stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 });
+    assert.equal(result.error, undefined, `${name} did not exit`);
+    assert.equal(result.status, 0, name);
+  }
 });

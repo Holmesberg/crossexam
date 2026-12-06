@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 
 const args = process.argv.slice(2);
+if (!args.length) process.exit(0); // node --test loads every file under test/
 if (args[0] === 'auth') {
   console.log(JSON.stringify({ loggedIn: process.env.FAKE_CLAUDE_SIGNED_OUT ? false : true, authMethod: 'claude.ai' }));
   process.exit(0);

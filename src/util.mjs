@@ -24,6 +24,8 @@ export function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+export const fileHash = (file) => sha256(fs.readFileSync(file));
+
 export function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -122,7 +124,10 @@ export function findBin(name, env = process.env) {
 export function killTree(pid) {
   if (!pid) return;
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    const killed = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 2000 });
+    if (killed.status !== 0) {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+    }
     return;
   }
   try {

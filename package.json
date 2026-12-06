@@ -11,7 +11,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/engine.test.mjs test/lanes.test.mjs test/cli.test.mjs"
+    "test": "node --test test/engine.test.mjs test/lanes.test.mjs test/cli.test.mjs test/verify.test.mjs"
   },
   "license": "Apache-2.0"
 }

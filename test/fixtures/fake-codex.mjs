@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 
 const args = process.argv.slice(2);
+if (!args.length) process.exit(0); // node --test loads every file under test/
 if (args[0] === 'login') {
   if (process.env.FAKE_CODEX_SIGNED_OUT) {
     console.error('Not logged in');
