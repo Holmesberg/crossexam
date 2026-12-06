@@ -52,7 +52,14 @@ test('plan runs both drafts, both critiques, a synthesis, a loss check and a rev
   const run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
   assert.equal(run.state, 'awaiting_approval');
   assert.deepEqual([...calls].sort(), ['critique-by-claude', 'critique-by-codex', 'draft-claude', 'draft-codex', 'loss-check', 'revision', 'synthesis'].sort());
-  assert.equal(fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8'), 'claude reviser for revision');
+  assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8'), /^claude reviser for revision\n\n---\n\nDraft A was/);
+  for (const step of ['synthesis', 'loss-check']) {
+    const prompt = fs.readFileSync(path.join(runDir(state, run.id), 'steps', step, 'prompt.md'), 'utf8');
+    assert.match(prompt, /# Draft A\n/);
+    assert.match(prompt, /# Draft B\n/);
+    assert.doesNotMatch(prompt, /Draft by|critique of Claude|critique of Codex/i);
+  }
+  assert.doesNotMatch(fs.readFileSync(path.join(runDir(state, run.id), 'steps', 'critique-by-claude', 'prompt.md'), 'utf8'), /drafted by (Claude|Codex)/);
   assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'loss-check.md'), 'utf8'), /a risk/);
   assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'report.md'), 'utf8'), /awaiting_approval/);
 });
@@ -101,7 +108,7 @@ test('an unavailable lane with a host fallback waits for submitted answers and t
     run = await execute({ state, run, workflow: plan, lanes, profile });
   }
   assert.equal(run.state, 'awaiting_approval');
-  assert.equal(fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8'), 'host answer for synthesis');
+  assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'synthesis.md'), 'utf8'), /^host answer for synthesis\n/);
   assert.equal(run.steps['draft-claude'].lane, 'host');
   assert.ok(!calls.includes('draft-claude'));
 });

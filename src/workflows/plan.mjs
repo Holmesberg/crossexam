@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { laneName, otherLane } from '../lanes/index.mjs';
+import { otherLane } from '../lanes/index.mjs';
+import { sha256 } from '../util.mjs';
 
 export const CRITIQUE_SCHEMA = {
   type: 'object',
@@ -51,8 +52,14 @@ export const LOSS_SCHEMA = {
   },
 };
 
-const SECTIONS = 'Summary; Plan (numbered steps, each with its acceptance check); Verification; Risks and unknowns; Needs the owner\'s decision';
+const SECTIONS =
+  "Summary; Plan (numbered steps, each with its acceptance check); Verification; Risks and unknowns; Needs the owner's decision (numbered questions, each with your recommended answer, so that replying yes accepts it)";
 const STYLE = 'Write plainly and compactly: every sentence carries information, nothing is repeated, and nothing is padded.';
+
+const title = (lane) => (lane === 'claude' ? 'Claude' : 'Codex');
+export const draftOrder = (runId) => (parseInt(sha256(runId).slice(0, 2), 16) % 2 ? ['codex', 'claude'] : ['claude', 'codex']);
+export const legend = (order) =>
+  `Draft A was ${title(order[0])}'s and Draft B was ${title(order[1])}'s. The synthesizer and the checker saw only the letters.`;
 
 export function preamble(profile = {}, sources = []) {
   const read = [...(profile.context ?? []), ...sources];
@@ -66,6 +73,14 @@ export function preamble(profile = {}, sources = []) {
     ...(read.length ? ['', 'Read these first:', ...read.map((file) => `- ${file}`)] : []),
   ].join('\n');
 }
+
+const anonymized = (drafts, critiques, order) =>
+  [
+    `# Draft A\n\n${drafts[order[0]]}`,
+    `# Draft B\n\n${drafts[order[1]]}`,
+    `# Critique of Draft A, by the author of Draft B\n\n${critiques[order[1]]}`,
+    `# Critique of Draft B, by the author of Draft A\n\n${critiques[order[0]]}`,
+  ].join('\n\n');
 
 export const draftPrompt = (context, brief) => `${context}
 
@@ -89,11 +104,11 @@ Write Markdown with these sections: ${SECTIONS}. ${STYLE}
 
 ${brief}`;
 
-export const critiquePrompt = (context, brief, draft, author) => `${context}
+export const critiquePrompt = (context, brief, draft) => `${context}
 
-# Your task: critique a plan drafted by ${laneName(author)}
+# Your task: critique another agent's plan
 
-${laneName(author)} drafted the plan below from the same brief, independently. Check it against the brief and the repository, and report:
+Another agent drafted the plan below from the same brief, independently. Check it against the brief and the repository, and report:
 - wrong facts: claims the files or code contradict (cite them);
 - missing work the brief requires;
 - wrong order or hidden dependencies;
@@ -108,15 +123,15 @@ Report only what you can support. Where the plan is right, say so through the ve
 
 ${brief}
 
-# The plan by ${laneName(author)}
+# The other agent's plan
 
 ${draft}`;
 
-export const synthesisPrompt = (context, brief, drafts, critiques) => `${context}
+export const synthesisPrompt = (context, brief, drafts, critiques, order) => `${context}
 
 # Your task: synthesize one plan
 
-Claude and Codex each drafted a plan from the brief below, without seeing the other's, and then critiqued each other's draft. Merge them into the single best plan.
+Two agents each drafted a plan from the brief below, without seeing the other's, and then critiqued each other's draft. You may be one of them: judge both drafts on the evidence alone. Merge them into the single best plan.
 
 - Keep each distinct, supported item once.
 - Fix every error a critique establishes.
@@ -131,23 +146,9 @@ Write Markdown with these sections: ${SECTIONS}; Open disagreements; Left out. $
 
 ${brief}
 
-# Draft by Claude
+${anonymized(drafts, critiques, order)}`;
 
-${drafts.claude}
-
-# Draft by Codex
-
-${drafts.codex}
-
-# Codex's critique of Claude's draft
-
-${critiques.codex}
-
-# Claude's critique of Codex's draft
-
-${critiques.claude}`;
-
-export const lossPrompt = (context, drafts, critiques, synthesis) => `${context}
+export const lossPrompt = (context, drafts, critiques, synthesis, order) => `${context}
 
 # Your task: check a synthesis for losses
 
@@ -157,21 +158,7 @@ The synthesis below merges two drafts and two critiques. Compare it with all fou
 
 ${synthesis}
 
-# Draft by Claude
-
-${drafts.claude}
-
-# Draft by Codex
-
-${drafts.codex}
-
-# Codex's critique of Claude's draft
-
-${critiques.codex}
-
-# Claude's critique of Codex's draft
-
-${critiques.claude}`;
+${anonymized(drafts, critiques, order)}`;
 
 export const revisionPrompt = (context, synthesis, losses) => `${context}
 
@@ -187,16 +174,14 @@ ${synthesis}
 
 ${JSON.stringify(losses, null, 2)}`;
 
-export function renderLoss(check, checker) {
-  if (!check.losses.length) return `# Loss check by ${laneName(checker)}\n\nNothing material was lost.\n`;
-  return [
-    `# Loss check by ${laneName(checker)}`,
-    '',
-    check.complete ? 'Judged complete despite these notes:' : 'Losses reported, and handled in the revision:',
-    '',
-    ...check.losses.map((loss) => `- **${loss.kind}**: ${loss.item} (from ${loss.source}). ${loss.why}`),
-    '',
-  ].join('\n');
+export function renderLoss(check, checker, order) {
+  const lines = [`# Loss check by ${title(checker)}`, ''];
+  if (!check.losses.length) lines.push('Nothing material was lost.');
+  else {
+    lines.push(check.complete ? 'Judged complete, with these notes:' : 'Losses reported, and given to the synthesizer to revise:', '');
+    lines.push(...check.losses.map((loss) => `- **${loss.kind}**: ${loss.item} (from ${loss.source}). ${loss.why}`));
+  }
+  return [...lines, '', legend(order), ''].join('\n');
 }
 
 export default {
@@ -219,28 +204,34 @@ export default {
           id: `critique-by-${lane}`,
           lane,
           role: 'critic',
-          prompt: critiquePrompt(context, briefText, drafts[otherLane(lane)], otherLane(lane)),
+          prompt: critiquePrompt(context, briefText, drafts[otherLane(lane)]),
           schema: CRITIQUE_SCHEMA,
         }),
       ),
     );
     const critiques = Object.fromEntries(lanes.map((lane, index) => [lane, critiqueResults[index].text]));
 
+    const order = draftOrder(ctx.run.id);
     const lead = ctx.run.spec.synthesizer === 'codex' ? 'codex' : 'claude';
     const checker = otherLane(lead);
-    let synthesis = await ctx.agent({ id: 'synthesis', lane: lead, role: 'synthesizer', prompt: synthesisPrompt(context, briefText, drafts, critiques) });
+    let synthesis = await ctx.agent({
+      id: 'synthesis',
+      lane: lead,
+      role: 'synthesizer',
+      prompt: synthesisPrompt(context, briefText, drafts, critiques, order),
+    });
     const loss = await ctx.agent({
       id: 'loss-check',
       lane: checker,
       role: 'loss-checker',
-      prompt: lossPrompt(context, drafts, critiques, synthesis.text),
+      prompt: lossPrompt(context, drafts, critiques, synthesis.text, order),
       schema: LOSS_SCHEMA,
     });
     if (!loss.json.complete && loss.json.losses.length) {
       synthesis = await ctx.agent({ id: 'revision', lane: lead, role: 'reviser', prompt: revisionPrompt(context, synthesis.text, loss.json.losses) });
     }
-    ctx.write('synthesis.md', synthesis.text);
-    ctx.write('loss-check.md', renderLoss(loss.json, checker));
+    ctx.write('synthesis.md', `${synthesis.text.trimEnd()}\n\n---\n\n${legend(order)} ${title(lead)} synthesized, and ${title(checker)} checked for losses.\n`);
+    ctx.write('loss-check.md', renderLoss(loss.json, checker, order));
     await ctx.gate('plan', { files: ['synthesis.md', 'loss-check.md'] });
     return { synthesis: ctx.file('synthesis.md') };
   },
