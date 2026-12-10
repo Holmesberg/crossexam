@@ -1,0 +1,5 @@
+{
+  "hunt": { "sliceFiles": 1 },
+  "lanes": { "claude": { "effort": "low" }, "codex": { "effort": "low" } },
+  "budget": { "maxAgents": 6, "agentMinutes": 8, "totalMinutes": 20 }
+}

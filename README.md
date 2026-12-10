@@ -20,6 +20,8 @@ One model reviewing its own work tends to like it. crossexam gives the same task
 
 You need Node 20 or newer and both command lines signed in with your plans: `claude auth login --claudeai` and `codex login`. crossexam removes API keys, custom endpoints and Bedrock or Vertex switches, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `OPENAI_API_KEY`, from every agent's environment, along with GitHub tokens. A command line signed in with an API key would still bill it, so check how `crossexam lanes` says each one is signed in.
 
+To get the `crossexam` command, run `npm link` in this folder. Without it, use `node bin/crossexam.mjs` wherever this page says `crossexam`. On Windows, crossexam also finds the `codex.exe` that the Codex desktop app installs outside `PATH`.
+
 ```sh
 crossexam lanes                                   # are both signed in?
 crossexam run plan --brief brief.md --cwd path/to/repo
@@ -85,6 +87,14 @@ The control file proves the hunt can find something and can refuse something:
 ```
 
 You plant each `defects` entry in the target yourself. It counts as found when a surviving finding contains its `match` text. Each `falseFindings` entry goes to a skeptic mixed in with the real findings; if a skeptic confirms it, or no survivor matches a planted defect, the run fails and `findings.json` says which. Without `--control` the run finishes but records the control as "not run", and nothing shows that it can find a known defect.
+
+To try it on two small files with one real defect, run this from the repository folder. It starts up to six low-effort agents on your subscriptions:
+
+```sh
+node bin/crossexam.mjs run hunt --cwd examples/hunt-smoke/target --target examples/hunt-smoke/target --control examples/hunt-smoke/control.json --profile examples/hunt-smoke/profile.json
+```
+
+In a real hunt, keep the control file outside any folder the agents work in, so they can't read the answers. The example doesn't, so it shows that the pipeline works and is not a blind control.
 
 If a command line isn't signed in, route its lane with `--lane claude=host` (or `codex=host`). Each hunter and skeptic step is then written to a prompt file for you or a calling session to answer with `crossexam submit`.
 

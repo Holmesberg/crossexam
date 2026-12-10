@@ -1,0 +1,18 @@
+{
+  "defects": [{ "id": "D1", "match": "pager.mjs" }],
+  "falseFindings": [
+    {
+      "id": "F1",
+      "title": "total fails on an empty cart",
+      "claim": "total() throws for an empty array of lines.",
+      "file": "total.mjs",
+      "lines": "2-4",
+      "mechanism": "reduce is called on an empty array, which throws a TypeError.",
+      "severity": "important",
+      "witness": {
+        "kind": "failing-test",
+        "content": "import test from 'node:test'; import assert from 'node:assert'; import { total } from './total.mjs'; test('empty', () => assert.equal(total([]), 0));"
+      }
+    }
+  ]
+}

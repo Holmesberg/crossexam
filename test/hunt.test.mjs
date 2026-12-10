@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execute } from '../src/engine.mjs';
 import { claudeLane } from '../src/lanes/claude.mjs';
 import { codexLane } from '../src/lanes/codex.mjs';
@@ -126,3 +126,16 @@ for (const family of ['claude', 'codex']) {
     assert.equal(findings(w).control.status, 'passed');
   });
 }
+
+test('the shipped smoke example passes its own control', async () => {
+  const example = path.join(path.dirname(fixtures), '..', 'examples', 'hunt-smoke');
+  const target = path.join(example, 'target');
+  const state = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-smoke-')), 'state');
+  const run = createRun(state, { workflow: 'hunt', spec: { cwd: target, inputs: { targets: [target], controlFile: path.join(example, 'control.json') } } });
+  const found = [{ when: 'pager.mjs', findings: [{ ...real, title: 'page drops its last item', file: 'pager.mjs' }] }];
+  const { total } = await import(pathToFileURL(path.join(target, 'total.mjs')));
+  assert.equal(total([]), 0, 'the shipped false finding really is false');
+  const done = await withEnv({ FAKE_HUNT: JSON.stringify(found) }, () => execute({ state, run, workflow: hunt, lanes: lanes(), profile }));
+  // The fake skeptic confirms anything unmarked, so only the false finding may fail the control here.
+  assert.match(done.error, /Hunt control failed: accepted planted false finding\(s\) F1\./);
+});

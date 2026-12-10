@@ -118,7 +118,16 @@ export function findBin(name, env = process.env) {
       if (fs.existsSync(candidate)) return candidate;
     }
   }
-  return null;
+  return name === 'codex' && process.platform === 'win32' ? desktopCodex(env.LOCALAPPDATA) : null;
+}
+
+// The Codex desktop app keeps its command line in a folder per version and leaves it off PATH.
+function desktopCodex(local) {
+  if (!local) return null;
+  const root = path.join(local, 'OpenAI', 'Codex', 'bin');
+  if (!fs.existsSync(root)) return null;
+  const found = fs.readdirSync(root).map((name) => path.join(root, name, 'codex.exe')).filter((file) => fs.existsSync(file));
+  return found.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] ?? null;
 }
 
 export function killTree(pid) {
