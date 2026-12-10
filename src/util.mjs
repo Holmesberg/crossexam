@@ -24,6 +24,8 @@ export function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+export const fileHash = (file) => sha256(fs.readFileSync(file));
+
 export function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -116,13 +118,25 @@ export function findBin(name, env = process.env) {
       if (fs.existsSync(candidate)) return candidate;
     }
   }
-  return null;
+  return name === 'codex' && process.platform === 'win32' ? desktopCodex(env.LOCALAPPDATA) : null;
+}
+
+// The Codex desktop app keeps its command line in a folder per version and leaves it off PATH.
+function desktopCodex(local) {
+  if (!local) return null;
+  const root = path.join(local, 'OpenAI', 'Codex', 'bin');
+  if (!fs.existsSync(root)) return null;
+  const found = fs.readdirSync(root).map((name) => path.join(root, name, 'codex.exe')).filter((file) => fs.existsSync(file));
+  return found.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0] ?? null;
 }
 
 export function killTree(pid) {
   if (!pid) return;
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    const killed = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 2000 });
+    if (killed.status !== 0) {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+    }
     return;
   }
   try {

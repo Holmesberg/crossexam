@@ -47,6 +47,32 @@ test('run, approve with the approver\'s words, and resume to done', () => {
   assert.match(run('status', id).out, /Looks right, go ahead\./);
 });
 
+test('editing an approved synthesis requires approval of the new bytes', () => {
+  const { dir, run } = setup(true);
+  const id = runId(run('run', 'plan', '--brief', 'brief.md').out);
+  const synthesis = path.join(dir, '.crossexam', 'runs', id, 'synthesis.md');
+  assert.equal(run('approve', id, '--note', 'Approved the original.').code, 0);
+  fs.appendFileSync(synthesis, '\nRevised by the owner.\n');
+  assert.match(run('status', id).out, /approval expired.*Files changed since approval: synthesis\.md/);
+  assert.match(run('resume', id).out, /: awaiting_approval\./);
+  assert.match(fs.readFileSync(synthesis, 'utf8'), /Revised by the owner/);
+  assert.match(run('status', id).out, /Files changed since approval: synthesis\.md/);
+  assert.equal(run('approve', id, '--note', 'Approved the revision.').code, 0);
+  assert.match(run('resume', id).out, /: done\./);
+});
+
+test('approvals recorded by older versions still resume', () => {
+  const { dir, run } = setup(true);
+  const id = runId(run('run', 'plan', '--brief', 'brief.md').out);
+  assert.equal(run('approve', id, '--note', 'Approved.').code, 0);
+  const file = path.join(dir, '.crossexam', 'runs', id, 'run.json');
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete record.gates.plan.fileHashes;
+  delete record.published;
+  fs.writeFileSync(file, JSON.stringify(record));
+  assert.match(run('resume', id).out, /: done\./);
+});
+
 test('a signed-out claude falls back to host steps that a person or agent fulfils', () => {
   const { dir, run } = setup(false);
   const started = run('run', 'plan', '--brief', 'brief.md');

@@ -4,10 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { execute } from '../src/engine.mjs';
+import { changedGateFiles, gateHashes } from '../src/gates.mjs';
 import { createLanes } from '../src/lanes/index.mjs';
 import { renderReport, writeReport } from '../src/report.mjs';
 import { appendEvent, createRun, listRuns, loadRun, runDir, saveRun } from '../src/store.mjs';
 import { iso, readJson } from '../src/util.mjs';
+import { inside, resolvedPath } from '../src/verify-policy.mjs';
 import { workflows } from '../src/workflows/index.mjs';
 
 const HELP = `crossexam: Claude and Codex cross-examine each other's plans and findings, on your own subscriptions.
@@ -30,6 +32,13 @@ Options:
   --add-dir <dir>     Another folder agents may read (repeatable)
   --brief <file>      The brief for the plan workflow
   --source <file>     A file agents read first (repeatable)
+  --repo <dir>        Application Git repository for verify
+  --candidate <id>    Candidate commit for verify
+  --without <id>      Revert this commit in verify's disposable copy (repeatable)
+  --target <path>     What hunt searches: a folder or file (repeatable; default: the working folder)
+  --slices <file>     Hunt: your own slices, JSON [{name, paths}]
+  --control <file>    Hunt: planted defects and false findings that the hunt must catch and refuse
+  --journey <name>    Verification journey registered in the profile
   --lane <from=to>    Route one lane to another, such as claude=host (repeatable)
   --synthesizer <l>   The lane that synthesizes: claude (default) or codex
   --gate <name>       The gate to approve (default: the waiting one)
@@ -47,6 +56,13 @@ const { values: options, positionals } = parseArgs({
     'add-dir': { type: 'string', multiple: true },
     brief: { type: 'string' },
     source: { type: 'string', multiple: true },
+    repo: { type: 'string' },
+    candidate: { type: 'string' },
+    without: { type: 'string', multiple: true },
+    journey: { type: 'string' },
+    target: { type: 'string', multiple: true },
+    slices: { type: 'string' },
+    control: { type: 'string' },
     lane: { type: 'string', multiple: true },
     synthesizer: { type: 'string' },
     gate: { type: 'string' },
@@ -63,6 +79,16 @@ const state = path.resolve(options.state ?? '.crossexam');
 function fail(message) {
   console.error(message);
   process.exit(1);
+}
+
+function approverName() {
+  try {
+    return os.userInfo().username;
+  } catch (error) {
+    const name = process.env.USERNAME || process.env.USER;
+    if (!name) throw error;
+    return name;
+  }
 }
 
 function loadProfile(file) {
@@ -90,6 +116,8 @@ function summarize(run) {
   }
   if (run.state === 'waiting_host') console.log(`Waiting for a host: crossexam pending ${run.id}`);
   if (run.state === 'failed') console.log(run.error?.split('\n')[0]);
+  if (run.output?.findings && run.state === 'done') console.log(`Findings: ${run.output.findings} (${run.output.surviving} surviving, ${run.output.rejected} rejected, control ${run.output.control})`);
+  if (run.output?.evidence && run.state === 'done') console.log(`Evidence: ${run.output.evidence}`);
 }
 
 async function go(run, profile) {
@@ -111,12 +139,26 @@ switch (command) {
     if (!workflows[name]) fail(`Unknown workflow "${name}". Workflows: ${Object.keys(workflows).join(', ')}.`);
     const { file, profile } = loadProfile(options.profile);
     if (options.synthesizer && !['claude', 'codex'].includes(options.synthesizer)) fail('--synthesizer is claude or codex.');
+    if (name === 'verify') {
+      if (!options.repo || !options.candidate || !options.journey) fail('Verify needs --repo, --candidate and --journey.');
+      const repo = resolvedPath(options.repo);
+      const directory = resolvedPath(state);
+      if (inside(repo, directory) || inside(directory, repo)) fail('Verification state must be outside the application repository.');
+    }
     const spec = {
       cwd: path.resolve(options.cwd ?? '.'),
       addDirs: (options['add-dir'] ?? []).map((directory) => path.resolve(directory)),
       inputs: {
         brief: options.brief ? path.resolve(options.brief) : undefined,
         sources: (options.source ?? []).map((source) => path.resolve(source)),
+        ...(name === 'hunt' && {
+          targets: (options.target ?? []).map((target) => path.resolve(target)),
+          slicesFile: options.slices && path.resolve(options.slices),
+          controlFile: options.control && path.resolve(options.control),
+        }),
+        ...(name === 'verify' && {
+          repo: path.resolve(options.repo), candidate: options.candidate, without: options.without, journey: options.journey,
+        }),
       },
       laneOverrides: routes(options.lane),
       synthesizer: options.synthesizer,
@@ -129,18 +171,22 @@ switch (command) {
   }
   case 'resume': {
     const run = loadRun(state, rest[0]);
-    if (run.state === 'done') fail(`Run ${run.id} is already done.`);
+    if (run.state === 'done' && run.workflow !== 'verify' && !Object.values(run.gates).some((gate) => changedGateFiles(runDir(state, run.id), gate).length)) {
+      fail(`Run ${run.id} is already done.`);
+    }
     if (run.state === 'awaiting_approval') {
       console.log(`Run ${run.id} waits for approval of gate ${run.pause?.gate}. Rechecking the steps before it: only those whose inputs changed run again.`);
     }
     if (options.lane) run.spec.laneOverrides = { ...run.spec.laneOverrides, ...routes(options.lane) };
-    const { profile } = loadProfile(options.profile ?? run.spec.profileFile ?? undefined);
+    const { file, profile } = loadProfile(options.profile ?? run.spec.profileFile ?? undefined);
+    if (run.workflow === 'verify') run.spec.profileFile = file;
     await go(run, profile);
     break;
   }
   case 'status': {
     if (rest[0]) {
-      console.log(renderReport(loadRun(state, rest[0])));
+      const run = loadRun(state, rest[0]);
+      console.log(renderReport(run, runDir(state, run.id)));
       break;
     }
     for (const run of listRuns(state)) console.log(`${run.id}  ${run.state}`);
@@ -185,13 +231,18 @@ switch (command) {
   }
   case 'approve': {
     const run = loadRun(state, rest[0]);
-    const gate = options.gate ?? Object.keys(run.gates).find((name) => run.gates[name].status === 'awaiting');
-    if (!gate || !run.gates[gate]) fail('No gate is waiting.');
+    const dir = runDir(state, run.id);
+    const waiting = (gate) => gate && (gate.status === 'awaiting' || changedGateFiles(dir, gate).length);
+    const gate = options.gate ?? Object.keys(run.gates).find((name) => waiting(run.gates[name]));
+    if (!gate || !waiting(run.gates[gate])) fail('No gate is waiting.');
     if (!options.note?.trim()) fail('Approve needs --note with the approver\'s own words.');
-    run.gates[gate] = { ...run.gates[gate], status: 'approved', note: options.note, approvedAt: iso(), approver: os.userInfo().username };
+    const fileHashes = gateHashes(dir, run.gates[gate].files);
+    const missing = Object.keys(fileHashes).filter((file) => fileHashes[file] === null);
+    if (missing.length) fail(`Cannot approve missing gate files: ${missing.join(', ')}.`);
+    run.gates[gate] = { ...run.gates[gate], status: 'approved', note: options.note, approvedAt: iso(), approver: approverName(), fileHashes, changedFiles: [] };
     run.state = 'approved';
     saveRun(state, run);
-    appendEvent(state, run.id, { type: 'gate-approved', gate, note: options.note });
+    appendEvent(state, run.id, { type: 'gate-approved', gate, note: options.note, fileHashes });
     writeReport(state, run);
     console.log(`Approved gate ${gate}. Continue with: crossexam resume ${run.id}`);
     break;
@@ -199,7 +250,7 @@ switch (command) {
   case 'lanes': {
     const { profile } = loadProfile(options.profile);
     const lanes = createLanes();
-    for (const name of Object.keys(lanes)) {
+    for (const name of ['claude', 'codex']) {
       const status = await lanes[name].available(profile.lanes?.[name] ?? {});
       console.log(`${name}: ${status.ok ? 'ready' : 'unavailable'}, ${status.detail}`);
     }

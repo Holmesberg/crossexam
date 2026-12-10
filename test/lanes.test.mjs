@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { claudeArgs, claudeLane } from '../src/lanes/claude.mjs';
 import { codexArgs, codexLane } from '../src/lanes/codex.mjs';
 import { CRITIQUE_SCHEMA } from '../src/workflows/plan.mjs';
+import { findBin } from '../src/util.mjs';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const fake = (name) => ({ bin: process.execPath, binArgs: [path.join(fixtures, name)] });
@@ -95,4 +97,26 @@ test('the lanes refuse sandboxes they should never run', () => {
   assert.throws(() => codexArgs({ sandbox: 'danger-full-access', cwd: '.', lastMessageFile: 'x' }), /refuses/);
   assert.throws(() => claudeArgs({ sandbox: 'workspace-write' }), /read-only/);
   assert.ok(!claudeArgs({ sandbox: 'read-only' }).some((arg) => /dangerously/.test(arg)));
+});
+
+test('fake CLIs exit at once when node --test loads them as test files', () => {
+  for (const name of ['fake-claude.mjs', 'fake-codex.mjs', 'fake-docker.mjs']) {
+    const result = spawnSync(process.execPath, [path.join(fixtures, name)], { input: undefined, stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000 });
+    assert.equal(result.error, undefined, `${name} did not exit`);
+    assert.equal(result.status, 0, name);
+  }
+});
+
+test('codex is found in the Windows desktop app folder when it is not on PATH, newest first', { skip: process.platform !== 'win32' }, (t) => {
+  const local = fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-local-'));
+  t.after(() => fs.rmSync(local, { recursive: true, force: true }));
+  for (const [name, age] of [['old', 1000], ['new', 0]]) {
+    const file = path.join(local, 'OpenAI', 'Codex', 'bin', name, 'codex.exe');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+    const time = new Date(Date.now() - age * 1000);
+    fs.utimesSync(file, time, time);
+  }
+  assert.equal(findBin('codex', { PATH: '', LOCALAPPDATA: local }), path.join(local, 'OpenAI', 'Codex', 'bin', 'new', 'codex.exe'));
+  assert.equal(findBin('claude', { PATH: '', LOCALAPPDATA: local }), null);
 });

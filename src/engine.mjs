@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { changedGateFiles } from './gates.mjs';
+import { addUsage, isUsageLimit, poolBlock, poolName, poolState } from './pools.mjs';
 import { acquire, appendEvent, runDir, saveRun } from './store.mjs';
 import { writeReport } from './report.mjs';
 import { iso, missingRequired, parseJsonLoose, sha256, stable, writeJson, writeText } from './util.mjs';
@@ -13,7 +15,7 @@ export class Pause extends Error {
   }
 }
 
-export const DEFAULT_BUDGET = { maxAgents: 12, maxParallel: 2, agentMinutes: 30, totalMinutes: 180 };
+export const DEFAULT_BUDGET = { maxAgents: 12, maxParallel: 2, agentMinutes: 30, totalMinutes: 180, poolActive: 1, pools: {} };
 const STEP_ID = /^[a-z0-9][a-z0-9-]*$/;
 
 export async function execute({ state, run, workflow, lanes, profile = {} }) {
@@ -23,6 +25,7 @@ export async function execute({ state, run, workflow, lanes, profile = {} }) {
   run.state = 'running';
   delete run.pause;
   delete run.error;
+  for (const pool of Object.values(run.pools ?? {})) delete pool.limit; // resuming means the owner expects the limit to be over
   saveRun(state, run);
   appendEvent(state, run.id, { type: 'execute', budget });
   const context = createContext({ state, run, lanes, profile, budget, startedAt });
@@ -51,14 +54,20 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
   const dir = runDir(state, run.id);
   const availability = new Map();
   const waiting = [];
-  let active = 0;
-  const acquireSlot = () =>
-    active < budget.maxParallel ? (active += 1, Promise.resolve()) : new Promise((resolve) => waiting.push(resolve));
-  const releaseSlot = () => {
-    const next = waiting.shift();
-    if (next) next();
-    else active -= 1;
+  const slots = new Map();
+  const slot = (key, size) => slots.get(key) ?? slots.set(key, { size, active: 0, waiting: [] }).get(key);
+  const take = (key, size) => {
+    const entry = slot(key, size);
+    return entry.active < entry.size ? (entry.active += 1, Promise.resolve()) : new Promise((resolve) => entry.waiting.push(resolve));
   };
+  const free = (key) => {
+    const entry = slots.get(key);
+    const next = entry.waiting.shift();
+    if (next) next();
+    else entry.active -= 1;
+  };
+  const reserved = new Map();
+  const poolCap = (name) => budget.pools?.[name] ?? {};
   const save = () => saveRun(state, run);
   const log = (event) => appendEvent(state, run.id, event);
   const stepDir = (id) => path.join(dir, 'steps', id);
@@ -137,10 +146,18 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     const record = run.steps[id];
     if (record?.hash === hash && record.status === 'submitted') {
       const result = finishFromFiles(id, schema);
+      addUsage(poolState(run, poolName(profile, wanted)), record.usage, record.durationMs);
       run.steps[id] = { ...record, status: 'done', finishedAt: iso(), ...(blind && { blindness: blindness(stepDir(id), 'host', prompt) }) };
       save();
       log({ type: 'step-done', id, lane: 'host' });
       return { ...result, lane: 'host', blindness: run.steps[id].blindness };
+    }
+    const again = record?.status === 'waiting_host' && record.hash === hash;
+    if (!again) {
+      const limit = overBudget() ?? blockedByPool(wanted, budget.agentMinutes * 60000)?.reason;
+      if (limit) throw new Pause('paused_budget', { reason: limit, step: id });
+      run.usage.agentsStarted += 1;
+      poolState(run, poolName(profile, wanted)).agentsStarted += 1;
     }
     const attempts = setAside(id, record, blind);
     const schemaNote = schema
@@ -161,6 +178,12 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     throw new Pause('waiting_host', { steps: [id] });
   }
 
+  function blockedByPool(wanted, wantMs) {
+    const name = poolName(profile, wanted);
+    const block = poolBlock({ state: poolState(run, name), cap: poolCap(name), name, reservedMs: reserved.get(name) ?? 0, wantMs });
+    return block && { ...block, pool: name };
+  }
+
   function overBudget() {
     if (run.usage.agentsStarted >= budget.maxAgents) return `agent limit ${budget.maxAgents} reached`;
     const minutes = (run.elapsedMs + Date.now() - startedAt) / 60000;
@@ -173,9 +196,17 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     dir,
     profile,
     budget,
+    fixed: lanes.fixed,
     log,
     file: (name) => path.join(dir, name),
     write: (name, text) => writeText(path.join(dir, name), text),
+    publish(name, text) {
+      const hash = sha256(text);
+      if (run.published?.[name] === hash) return;
+      writeText(path.join(dir, name), text);
+      run.published = { ...run.published, [name]: hash };
+      save();
+    },
     read: (name) => fs.readFileSync(path.join(dir, name), 'utf8'),
 
     async agent({ id, lane: wanted, role, prompt, schema, sandbox = 'read-only', cwd, addDirs = [], blind = false }) {
@@ -197,11 +228,21 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       if (record?.hash === hash && record.status === 'submitted') return hostStep({ id, hash, wanted, role, prompt, schema, blind });
       const lane = await resolveLane(wanted);
       if (lane === 'host') return hostStep({ id, hash, wanted, role, prompt, schema, blind });
-      await acquireSlot();
+      const pool = poolName(profile, wanted);
+      const wantMs = budget.agentMinutes * 60000;
+      await take(`pool:${pool}`, poolCap(pool).maxActive ?? budget.poolActive);
+      await take('all', budget.maxParallel);
+      const began = Date.now();
+      let reservedHere = false;
       try {
         const limit = overBudget();
         if (limit) throw new Pause('paused_budget', { reason: limit, step: id });
+        const blocked = blockedByPool(wanted, wantMs);
+        if (blocked) throw new Pause(blocked.limited ? 'paused_limit' : 'paused_budget', { reason: blocked.reason, pool, step: id });
+        reserved.set(pool, (reserved.get(pool) ?? 0) + wantMs);
+        reservedHere = true;
         run.usage.agentsStarted += 1;
+        poolState(run, pool).agentsStarted += 1;
         const attempts = setAside(id, run.steps[id], blind);
         run.steps[id] = { status: 'running', hash, wanted, lane, role, attempt: attempts.length + 1, ...(attempts.length && { attempts }), startedAt: iso() };
         save();
@@ -226,6 +267,11 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         }
         if (result.ok) writeText(path.join(stepDir(id), 'output.md'), result.text ?? '');
         if (result.ok && result.json !== undefined) writeJson(path.join(stepDir(id), 'output.json'), result.json);
+        reserved.set(pool, reserved.get(pool) - wantMs);
+        reservedHere = false;
+        addUsage(poolState(run, pool), result.usage, result.meta?.durationMs ?? Date.now() - began);
+        const limited = !result.ok && isUsageLimit(result.error);
+        if (limited) poolState(run, pool).limit = { message: String(result.error).split('\n')[0].slice(0, 300), step: id, at: iso() };
         writeJson(path.join(stepDir(id), 'meta.json'), { usage: result.usage ?? null, session: result.session ?? null, ...(result.meta ?? {}) });
         run.steps[id] = {
           ...run.steps[id],
@@ -235,14 +281,21 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
           usage: result.usage,
           session: result.session,
           error: result.ok ? undefined : result.error,
+          ...(limited && { limited: true }),
           ...(blind && result.ok && { blindness: blindness(stepDir(id), lane, prompt, blind) }),
         };
         save();
         log({ type: result.ok ? 'step-done' : 'step-failed', id, lane, error: result.error });
+        if (limited) throw new Pause('paused_limit', { reason: poolState(run, pool).limit.message, pool, step: id });
         if (!result.ok) throw new Error(`Step ${id} failed on ${lane}: ${result.error}`);
         return { text: result.text, json: result.json, lane, blindness: run.steps[id].blindness };
       } finally {
-        releaseSlot();
+        if (reservedHere) {
+          reserved.set(pool, reserved.get(pool) - wantMs);
+          addUsage(poolState(run, pool), undefined, Date.now() - began);
+        }
+        free('all');
+        free(`pool:${pool}`);
       }
     },
 
@@ -260,10 +313,11 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
 
     async gate(name, detail = {}) {
       const existing = run.gates[name];
-      if (existing?.status === 'approved') return existing;
-      run.gates[name] = { status: 'awaiting', requestedAt: existing?.requestedAt ?? iso(), ...detail };
+      const changedFiles = existing?.status === 'approved' ? changedGateFiles(dir, existing, detail.files) : existing?.changedFiles ?? [];
+      if (existing?.status === 'approved' && !changedFiles.length) return existing;
+      run.gates[name] = { status: 'awaiting', requestedAt: existing?.requestedAt ?? iso(), ...detail, changedFiles };
       save();
-      log({ type: 'gate-waiting', gate: name });
+      log({ type: 'gate-waiting', gate: name, changedFiles });
       throw new Pause('awaiting_approval', { gate: name, ...detail });
     },
   };
