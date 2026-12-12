@@ -27,7 +27,7 @@ function validResult(row) {
   return !row.error || row.outcome === 'todo' || row.outcome === 'skipped';
 }
 
-const identity = ({ file, ancestry, name, ordinal }) => JSON.stringify([file, ancestry, name, ordinal]);
+export const identity = ({ file, ancestry, name, ordinal }) => JSON.stringify([file, ancestry, name, ordinal]);
 
 export function parseResults(text) {
   if (!text.endsWith('\n')) throw new Error('Incomplete results.');

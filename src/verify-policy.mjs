@@ -59,7 +59,9 @@ export function runPolicy({ protection = {}, stateRoot, runDir, repo, names, por
     if ((protection.prefixes ?? []).some((prefix) => name.toLowerCase().startsWith(prefix.toLowerCase()))) deny(`name ${name}`);
     if (!/^crossexam-[a-z\d-]+$/i.test(name)) throw new Error(`Invalid run resource name ${name}.`);
   }
-  for (const endpoint of [`127.0.0.1:${port}`, '127.0.0.1:5432', `${names.database}:5432`]) {
+  const endpoints = port ? [`127.0.0.1:${port}`] : [];
+  if (names.database) endpoints.push('127.0.0.1:5432', `${names.database}:5432`);
+  for (const endpoint of endpoints) {
     const [host, number] = endpoint.split(':');
     if ((protection.ports ?? []).map(Number).includes(Number(number))) deny(`port ${number}`);
     const aliases = host === '127.0.0.1' ? [host, 'localhost', '[::1]'] : [host];
@@ -74,4 +76,18 @@ export function relativeFile(file, label) {
     throw new Error(`Invalid ${label}: ${file}`);
   }
   return file;
+}
+
+export function validateImages(config) {
+  const imageRef = /^[a-z\d][a-z\d._/:@-]*$/i;
+  if (![config?.image, config?.databaseImage].every((image) => typeof image === 'string' && imageRef.test(image))) throw new Error('Verification needs two local Docker image references.');
+}
+
+export function validateEnvironment(environment) {
+  for (const [key, value] of Object.entries(environment ?? {})) {
+    if (!/^(?:TEST_|[A-Z][A-Z0-9]*_TEST_)[A-Z0-9_]+$/.test(key) || ['TEST_DATABASE_URL', 'TEST_BROWSER_PORT', 'TEST_WITNESS_DIR'].includes(key) ||
+        /(?:PASSWORD|TOKEN|SECRET|API_KEY|AUTH|PROXY|DATABASE|PORT|HOME|PATH|NODE_OPTIONS)/.test(key) || typeof value !== 'string') {
+      throw new Error(`Unsupported browser test environment variable ${key}.`);
+    }
+  }
 }

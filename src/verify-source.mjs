@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inside, relativeFile, resolvedPath } from './verify-policy.mjs';
@@ -40,10 +41,12 @@ function treeCommand(repo, args, paths) {
 async function checkTree(git, repo, ref, paths) {
   const tree = await git(treeCommand(repo, ['ls-tree', '-rz', ref], paths));
   const missing = new Set(paths);
+  const blobs = new Map();
   for (const entry of tree.split('\0').filter(Boolean)) {
-    const match = /^(100644|100755) blob [a-f0-9]+\t(.+)$/.exec(entry);
+    const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)$/.exec(entry);
     if (!match) throw new Error('Candidate contains an unsupported Git tree entry. Links and submodules cannot be mounted.');
     const file = relativeFile(match[2], 'candidate file');
+    if (paths) blobs.set(file, match[1]);
     if (file.split('/').some((name) => /^(?:\.git|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)|[. ]$/i.test(name) || name.includes('~'))) {
       throw new Error(`Unsupported candidate path: ${file}`);
     }
@@ -52,6 +55,7 @@ async function checkTree(git, repo, ref, paths) {
     }
   }
   if (missing.size) throw new Error(`No files in commit ${ref} match candidate path: ${[...missing].join(', ')}`);
+  return blobs;
 }
 
 export function hashCopy(dir) {
@@ -82,12 +86,20 @@ export async function exportCandidate({ source, dir, repo, candidate, git, tar, 
     paths = Array.from(paths, (file) => relativeFile(file, 'candidate path'));
   }
   const archive = path.join(dir, 'candidate.tar');
-  await checkTree(git, repo, candidate.commit, paths);
+  const blobs = await checkTree(git, repo, candidate.commit, paths);
   for (const { parent } of candidate.reverts) await checkTree(git, repo, parent);
   fs.mkdirSync(source);
   await git(treeCommand(repo, ['archive', '--format=tar', `--output=${archive}`, candidate.commit], paths));
-  await tar(['-xf', path.basename(archive), '-C', path.relative(dir, source)]);
+  await tar(['-xf', path.basename(archive), '-C', path.relative(dir, source).split(path.sep).join('/')]);
   fs.unlinkSync(archive);
+  // A limited export must contain the exact blobs, even with export-ignore or export-subst.
+  for (const [file, id] of blobs) {
+    const location = path.join(source, file);
+    const data = fs.lstatSync(location, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(location);
+    if (!data || createHash(id.length === 40 ? 'sha1' : 'sha256').update(`blob ${data.length}\0`).update(data).digest('hex') !== id) {
+      throw new Error(`Archived file missing or changed: ${file}`);
+    }
+  }
   if (!candidate.reverts.length) return;
 
   const objects = (await git(['-C', repo, 'rev-parse', '--path-format=absolute', '--git-path', 'objects'])).trim();

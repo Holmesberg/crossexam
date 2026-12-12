@@ -65,9 +65,10 @@ export function renderReport(run, dir) {
     if (status === 'approval expired') expired = true;
     return `- **${name}**: ${status}${gate.note ? `, with the note "${gate.note}"` : ''}${gate.files ? `. Files: ${gate.files.join(', ')}` : ''}${changed.length ? `. Files changed since approval: ${changed.join(', ')}` : ''}`;
   });
-  const verification = run.workflow === 'verify' && dir ? verifyEvidence(dir) : undefined;
+  const preserve = run.workflow === 'preserve';
+  const verification = (run.workflow === 'verify' || preserve) && dir ? verifyEvidence(dir, run.output?.resultHash) : undefined;
   let state = run.state;
-  if (state === 'done' && verification) state = 'stale';
+  if (verification && (state === 'done' || (preserve && ['approved', 'awaiting_approval'].includes(state)))) state = 'stale';
   if (expired && ['approved', 'done'].includes(state)) state = 'awaiting_approval';
   return [
     `# crossexam run ${run.id}`,
@@ -87,7 +88,8 @@ export function renderReport(run, dir) {
     ...(blind.length ? ['## Blind steps', '', "These steps weren't told who wrote what. crossexam searched their command logs for the run's files:", '', ...blind, ''] : []),
     ...(gates.length ? ['## Gates', '', ...gates, ''] : []),
     ...(verification ? ['## Verification', '', verification, ''] : []),
-    ...(verification === null && run.output?.evidence ? ['## Verification', '', `Passed. Evidence in \`${run.output.evidence}\`.`, ''] : []),
+    ...(verification === null && preserve && run.output ? ['## Preservation', '', `Verdict **${run.output.verdict}**. Read \`preservation.md\` and \`preservation.json\` in \`${dir}\`.`, ''] : []),
+    ...(verification === null && !preserve && run.output?.evidence ? ['## Verification', '', `Passed. Evidence in \`${run.output.evidence}\`.`, ''] : []),
     ...(run.error ? ['## Error', '', '```', run.error.split('\n').slice(0, 8).join('\n'), '```', ''] : []),
   ].join('\n');
 }

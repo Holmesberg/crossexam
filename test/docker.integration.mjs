@@ -1,4 +1,4 @@
-// Opt-in: runs the unchanged `verify` workflow once against the local Docker daemon.
+// Opt-in: runs verify and preserve against the local Docker daemon.
 // Start it with `npm run test:docker`. It is not part of `npm test`.
 // It builds one image from test/docker/Dockerfile (needs the network once, free), uses
 // postgres:17-alpine, and removes only what it created. Every resource name below carries the
@@ -19,6 +19,7 @@ import { createRun, loadRun, runDir } from '../src/store.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { latestAttempt, verifyEvidence } from '../src/verify-receipts.mjs';
 import verify from '../src/workflows/verify.mjs';
+import preserve from '../src/workflows/preserve.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const unique = randomBytes(4).toString('hex');
@@ -287,5 +288,69 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
     await gone(names);
     const volumesAfter = lines((await docker(['volume', 'ls', '-q'])).stdout);
     assert.deepEqual(volumesAfter.filter((name) => !volumesBefore.includes(name)), []);
+  });
+
+  await t.test('preserve compares frozen tests at /app on isolated, read-only containers and cleans up', async () => {
+    const file = path.join(repo, 'lib.ts');
+    fs.appendFileSync(file, '\nexport const value = 42;\n');
+    fs.writeFileSync(path.join(repo, 'probe.test.ts'), `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import os from 'node:os';
+      import test from 'node:test';
+      import pg from 'pg';
+      import { attempt, value } from './lib.ts';
+      test('isolation', async () => {
+        assert.equal(process.cwd(), '/app');
+        assert.throws(() => fs.writeFileSync('/etc/probe', 'x'), { code: 'EROFS' });
+        assert.throws(() => fs.appendFileSync('/app/lib.ts', 'x'), { code: 'EROFS' });
+        fs.writeFileSync('.local/probe', 'x');
+        fs.writeFileSync(os.homedir() + '/.probe', 'x'); // Programs keep sockets and settings in the home folder.
+        const client = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+        await client.connect();
+        try {
+          assert.equal((await client.query('select 42 as answer')).rows[0].answer, 42);
+        } finally { await client.end(); }
+        assert.equal((await attempt('1.1.1.1', 443)).reached, false);
+        assert.doesNotMatch(fs.readFileSync('/proc/net/route', 'utf8'), /^\\S+\\s+00000000\\s/m);
+      });
+      test('value', () => assert.equal(value, 42));
+    `);
+    writeJson(path.join(repo, 'pack.json'), {
+      appDir: '.', root: '/app', paths: ['lib.ts', 'probe.test.ts'], frozen: ['probe.test.ts'], same: [],
+      imports: ['tsx'], tests: ['probe.test.ts'], concurrency: 1, timeoutSeconds: 120,
+      writable: ['.local', '/root'], environment: {}, databaseArgs: [],
+    });
+    await git('add', '.');
+    await git('commit', '-qm', 'frozen tests');
+    const baseline = await git('rev-parse', 'HEAD');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('value = 42', 'value = 43'));
+    await git('commit', '-qam', 'plant a regression');
+    const settings = { preserve: { stateRoot: state, image: imageTag, databaseImage, protected: profile.verify.protected } };
+    const settingsFile = path.join(root, 'preserve.json');
+    writeJson(settingsFile, settings);
+    for (const candidate of [baseline, await git('rev-parse', 'HEAD')]) {
+      const same = candidate === baseline;
+      const run = createRun(state, { workflow: 'preserve', spec: { profileFile: settingsFile, inputs: { repo, baseline, candidate, pack: 'pack.json' } } });
+      const stop = track(state, run.id, '000001');
+      const result = await execute({ state, run, workflow: preserve, lanes: lane, profile: settings });
+      await stop();
+      const dir = runDir(state, run.id);
+      assert.equal(result.state, same ? 'done' : 'awaiting_approval', result.error);
+      assert.equal(verifyEvidence(dir), null);
+      const report = readJson(path.join(dir, 'preservation.json'));
+      assert.equal(report.verdict, same ? 'preserved' : 'review');
+      assert.deepEqual(report.tests.map((row) => [row.name, row.class]), [['isolation', 'preserved'], ['value', same ? 'preserved' : 'regressed']]);
+      if (!same) assert.equal(result.pause.gate, 'behavior');
+      const prefix = 'crossexam-' + run.id.toLowerCase() + '-';
+      for (const args of [['ps', '-a', '--format', '{{.Names}}'], ['network', 'ls', '--format', '{{.Name}}']]) {
+        const list = await docker([...args, '--filter', 'name=' + prefix]);
+        assert.equal(list.code, 0, list.stderr);
+        assert.deepEqual(lines(list.stdout), []);
+      }
+      const volumes = await docker(['volume', 'ls', '-q']);
+      assert.equal(volumes.code, 0, volumes.stderr);
+      assert.deepEqual(lines(volumes.stdout).filter((name) => !volumesBefore.includes(name)), []);
+    }
   });
 });
