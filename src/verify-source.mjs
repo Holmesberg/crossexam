@@ -33,8 +33,13 @@ export async function resolveCandidate({ repo, candidate, without, git }) {
   return { commit, tree, reverts };
 }
 
-async function checkTree(git, repo, ref) {
-  const tree = await git(['-C', repo, 'ls-tree', '-rz', ref]);
+function treeCommand(repo, args, paths) {
+  return paths ? ['-C', repo, '--literal-pathspecs', ...args, '--', ...paths] : ['-C', repo, ...args];
+}
+
+async function checkTree(git, repo, ref, paths) {
+  const tree = await git(treeCommand(repo, ['ls-tree', '-rz', ref], paths));
+  const missing = new Set(paths);
   for (const entry of tree.split('\0').filter(Boolean)) {
     const match = /^(100644|100755) blob [a-f0-9]+\t(.+)$/.exec(entry);
     if (!match) throw new Error('Candidate contains an unsupported Git tree entry. Links and submodules cannot be mounted.');
@@ -42,7 +47,11 @@ async function checkTree(git, repo, ref) {
     if (file.split('/').some((name) => /^(?:\.git|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)|[. ]$/i.test(name) || name.includes('~'))) {
       throw new Error(`Unsupported candidate path: ${file}`);
     }
+    for (const name of missing) {
+      if (file === name || file.startsWith(`${name}/`)) missing.delete(name);
+    }
   }
+  if (missing.size) throw new Error(`No files in commit ${ref} match candidate path: ${[...missing].join(', ')}`);
 }
 
 export function hashCopy(dir) {
@@ -66,12 +75,17 @@ export function hashCopy(dir) {
   return sha256(stable(entries));
 }
 
-export async function exportCandidate({ source, dir, repo, candidate, git, tar, resolutions = {} }) {
+export async function exportCandidate({ source, dir, repo, candidate, git, tar, paths, resolutions = {} }) {
+  if (paths !== undefined) {
+    if (!Array.isArray(paths) || !paths.length) throw new Error('Specify at least one candidate path.');
+    if (candidate.reverts.length) throw new Error('Cannot combine candidate paths with reverts.');
+    paths = Array.from(paths, (file) => relativeFile(file, 'candidate path'));
+  }
   const archive = path.join(dir, 'candidate.tar');
-  await checkTree(git, repo, candidate.commit);
+  await checkTree(git, repo, candidate.commit, paths);
   for (const { parent } of candidate.reverts) await checkTree(git, repo, parent);
   fs.mkdirSync(source);
-  await git(['-C', repo, 'archive', '--format=tar', `--output=${archive}`, candidate.commit]);
+  await git(treeCommand(repo, ['archive', '--format=tar', `--output=${archive}`, candidate.commit], paths));
   await tar(['-xf', path.basename(archive), '-C', path.relative(dir, source)]);
   fs.unlinkSync(archive);
   if (!candidate.reverts.length) return;
