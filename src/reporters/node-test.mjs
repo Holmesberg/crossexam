@@ -1,6 +1,7 @@
 import path from 'node:path';
+import { redact } from '../redact.mjs';
 
-// Mounted on its own. Reject oversized identities instead of merging distinct names.
+// Reject oversized identities instead of merging distinct names.
 export const maxBytes = 16 * 1024;
 export const maxMessage = 512;
 export const totals = () => ({ passed: 0, failed: 0, skipped: 0, todo: 0, cancelled: 0, suites: 0, empty: 0, failures: 0 });
@@ -49,6 +50,7 @@ function interrupted(file) {
 }
 
 export default async function* report(source) {
+  const secrets = process.env.TEST_DATABASE_URL ? [new URL(process.env.TEST_DATABASE_URL).password] : [];
   const names = [];
   const causes = new Map();
   const pending = new Map();
@@ -86,6 +88,7 @@ export default async function* report(source) {
         suite: details.type === 'suite', outcome: outcome(type, data) };
       if (details.error) result.error = failure(details.error);
     }
+    if (result.error) result.error.message = redact(result.error.message, secrets).slice(0, maxMessage);
     counts[count(result)]++;
     yield line(result);
   }

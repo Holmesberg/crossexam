@@ -67,6 +67,27 @@ Each attempt keeps its command receipts, redacted output and screenshot hashes. 
 
 To run `verify` against your own local Docker daemon, use `npm run test:docker` (opt-in, not part of `npm test`). It builds one small image from a pinned `node` base with `tsx` and `pg` (needs the network once, free), uses `postgres:17-alpine`, and runs the unchanged workflow on a synthetic two-file app. It asserts that the network is internal with `gateway_mode_ipv4=isolated`, that nothing publishes a port, that the container reaches its database by name and cannot reach the internet or the host (with a control on the default network showing both are reachable there), that the root file system is read-only with every capability dropped, that bind mounts and the PNG witness work, that no password reaches the receipts, that resuming reuses the copy, and that a failing journey still removes every resource and keeps valid receipts. It removes only what it created.
 
+## Preserve
+
+```sh
+crossexam run preserve --repo ../project --baseline 0a1b2c3 --candidate 4d5e6f7 \
+  --pack tests/pack.json --profile ./profile.json --state ./verification-state
+```
+
+To check a refactor, put `image`, `databaseImage`, `stateRoot` and `protected` under `preserve` in the profile as for Verify. Keep the state outside the repository. Commit a pack like this before the refactor.
+
+```json
+{
+  "appDir": ".", "root": "/app", "paths": ["src", "tests"], "frozen": ["tests"],
+  "same": ["pnpm-lock.yaml"], "imports": ["tsx"], "tests": ["tests/a.test.ts"],
+  "concurrency": 8, "timeoutSeconds": 900, "environment": {}, "databaseArgs": [], "writable": []
+}
+```
+
+Both commits run the baseline's pack and frozen files at `root`, each with its own database. Files in `same` must match both commits and the image. Paths inside the pack are relative to `appDir`. Optional `build` takes a `command` array and an `output` folder. Optional `capabilities` points to a baseline manifest with repository-relative change globs and app-relative test files.
+
+Read `preservation.md` for the verdict and `preservation.json` for each test. Changed frozen files are listed even on a clean run. Unresolved changes, flaky results or uncovered capabilities open the `behavior` gate. Approve in your own words and resume for a fresh comparison. Incomplete results stop the run. No agents start.
+
 ## Hunt
 
 ```sh
@@ -128,7 +149,7 @@ If a command line isn't signed in, route its lane with `--lane claude=host` (or 
 - `checks` is a list of `{ file, pattern? }`: a test file and an optional test-name pattern. `paths` is a list of globs (`**`, `*`, `?`; Windows backslashes are accepted). `upgradeRisk` is `low`, `medium`, `high` or `unknown`. `dependsOn` lists the ids of other capabilities in the same manifest.
 - Unknown fields or values, duplicate ids, a `dependsOn` naming a missing id, and a known defect without an issue are all rejected.
 
-Only a capability that is `intended` and has executable checks is shown as preserved. A known defect or an unverified capability never is, whatever its checks. The report ends with counts by coverage and status. `touched(manifest, changedFiles)` in `src/capabilities.mjs` returns the capabilities whose `paths` match any changed file; no command uses it yet.
+Only a capability that is `intended` and has executable checks is shown as preserved. A known defect or an unverified capability never is, whatever its checks. The report ends with counts by coverage and status. For capabilities whose `paths` match a changed file, `preserve` also checks that each named check matches a preserved test.
 
 ## What it guarantees
 
@@ -164,7 +185,7 @@ Only a capability that is `intended` and has executable checks is shown as prese
 
 ## Status
 
-Version 0.1 includes `plan`, the first browser pass of `verify` and `hunt`. Tests use fake command lines; `hunt`, per-pool budgets and the usage-limit pause have not yet run against real Claude or Codex, and `verify` has run against a real Docker daemon only in the opt-in test described under Verify, on Docker Desktop for Windows (server 29.7.2). In the first live `plan` run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
+Version 0.1 includes `plan`, the first browser pass of `verify`, `preserve` and `hunt`. The default tests run frozen tests on local Node with a fake Docker command. The opt-in Docker test also checks `preserve` against a planted regression. `hunt`, per-pool budgets and the usage-limit pause have not yet run against real Claude or Codex, and `verify` has run against a real Docker daemon only in the opt-in test described under Verify, on Docker Desktop for Windows (server 29.7.2). In the first live `plan` run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
 
 Next:
 - **The files an agent read in the cache key**, so that editing them reruns the steps that read them.

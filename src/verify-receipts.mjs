@@ -1,20 +1,13 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileHash, iso, readJson, sha256, stable, writeJson, writeText } from './util.mjs';
-import { hashCopy } from './verify-source.mjs';
+import { assertReconciled, okay } from './sandbox.mjs';
+import { redact } from './redact.mjs';
+import { cleanGit, hashCopy } from './verify-source.mjs';
 import { inside, resolvedPath } from './verify-policy.mjs';
 
-export function redact(text, secrets = []) {
-  let clean = String(text ?? '');
-  for (const secret of secrets.filter(Boolean)) clean = clean.replaceAll(secret, '[redacted]');
-  return clean
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:)[^\s/@]+@/gi, '$1[redacted]@')
-    .replace(/\b(?:Bearer|Basic)\s+[\w+\/.=-]+/gi, '[redacted authorization]')
-    .replace(/((?:[\w-]*(?:password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key)|(?:authorization|cookie|key))["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]]+)/gi, '$1[redacted]')
-    .replace(/-----BEGIN (?:[^\r\n]* )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:[^\r\n]* )?PRIVATE KEY-----|$)/g, '[redacted private key]')
-    .replace(/\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w_]{12,}|AIza[\w-]{25,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+)\b/g, '[redacted token]')
-    .replace(/\b[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+\b/g, '[redacted email]');
-}
+export { redact };
 
 export function beginAttempt(root) {
   fs.mkdirSync(root, { recursive: true });
@@ -77,26 +70,89 @@ export function validCommands(dir, commands) {
     validReceipt(dir, name, inputs, exitCode));
 }
 
-export function verifyEvidence(runDir) {
+export function verifyEvidence(runDir, resultHash) {
   try {
     const receipts = path.join(runDir, 'receipts');
     const dir = latestAttempt(receipts);
     if (!dir) return 'No verification attempt was recorded.';
     if (fs.existsSync(path.join(dir, 'in-flight.json'))) return 'An interrupted Docker action requires reconciliation.';
     if (fs.existsSync(path.join(dir, 'resources.json'))) return 'Run-owned Docker resources require reconciliation.';
-    const result = readJson(path.join(dir, 'result.json'), null);
-    if (result?.result !== 'passed') return result?.error ?? 'The latest verification attempt did not pass.';
+    const resultFile = path.join(dir, 'result.json');
+    if (resultHash && !sameFiles({ [resultFile]: resultHash })) return 'The comparison receipt is missing or stale.';
+    const result = readJson(resultFile, null);
+    const compared = result?.result === 'compared';
+    if (!compared && result?.result !== 'passed') return result?.error ?? 'The latest verification attempt did not pass.';
     if (!sameFiles(result.files) || !/^\d{6}$/.test(result.sourceAttempt)) return 'Verification inputs are stale. Resume to refresh the evidence.';
     const source = path.join(receipts, result.sourceAttempt, 'source');
     if (!fs.existsSync(source) || !inside(resolvedPath(runDir), resolvedPath(source)) || hashCopy(source) !== result.inputs.source) {
       return 'Verification inputs are stale. Resume to refresh the evidence.';
     }
-    if (!Object.keys(result.witnesses).length || !sameFiles(result.witnesses)) return 'Browser witness is missing or stale.';
-    if (!validCommands(dir, result.commands) || !validCommands(path.dirname(source), result.sourceCommands)) {
+    if (compared) {
+      if (hashCopy(path.join(dir, 'outputs')) !== result.outputs) return 'Preservation outputs are stale. Resume to refresh the evidence.';
+    } else if (!Object.keys(result.witnesses).length || !sameFiles(result.witnesses)) return 'Browser witness is missing or stale.';
+    if (!validCommands(dir, result.commands) || (!compared && !validCommands(path.dirname(source), result.sourceCommands))) {
       return 'The latest command receipts are missing, stale or failed.';
     }
     return null;
   } catch {
     return 'Verification evidence is unreadable or stale. Resume to refresh the evidence.';
   }
+}
+
+export function startAttempt(ctx) {
+  assertReconciled(latestAttempt(ctx.file('receipts')));
+  const dir = beginAttempt(ctx.file('receipts'));
+  const startedAt = iso();
+  const deadline = Date.now() + Math.max(1, ctx.budget.totalMinutes * 60000 - ctx.run.elapsedMs);
+  const resultFile = path.join(dir, 'result.json');
+  const secrets = [randomBytes(24).toString('hex')];
+  const commands = [];
+  const files = {};
+  const attempt = { dir, files, commands, inputs: {}, password: secrets[0], invoke, git, checked, track, finish, fail };
+  let ordinal = 0;
+
+  async function invoke(tool, args, { cwd = dir, env = {}, timeoutMs = 120000, uncertain = false, cleaning = false } = {}) {
+    const { inputs } = attempt;
+    const available = deadline - Date.now();
+    if (available <= 0 && !cleaning) throw new Error('Verification time budget exhausted.');
+    const command = ctx.fixed.command(tool, args);
+    const operation = tool === 'docker' ? args[2] : tool === 'git' ? args[4] : args[0];
+    const label = operation.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 28);
+    const name = `${String(++ordinal).padStart(3, '0')}-${tool}-${label}`;
+    const result = await recordCommand({ dir, name, lane: ctx.fixed, command, cwd, env, inputs,
+      timeoutMs: cleaning ? timeoutMs : Math.min(timeoutMs, available), secrets, uncertain });
+    commands.push({ name, inputs, exitCode: result.code, receiptHash: fileHash(path.join(dir, `${name}.json`)) });
+    return { ...result, name };
+  }
+  async function checked(tool, args, options) {
+    const result = await invoke(tool, args, options);
+    if (!okay(result)) throw new Error(`${tool} ${args[0]} failed (exit ${result.code}). See ${result.name}.stderr.txt.`);
+    return result.stdout;
+  }
+  async function git(args, env, cwd, allowFailure) {
+    const options = { cwd, env: { ...cleanGit, ...env } };
+    const command = ['-c', `safe.directory=${attempt.repo}`, '-c', 'core.fsmonitor=false', ...args];
+    return allowFailure ? invoke('git', command, options) : checked('git', command, options);
+  }
+
+  function track(workflowFiles) {
+    const binaries = ['git', 'tar', 'docker'].map((tool) => ctx.fixed.command(tool, []).bin);
+    for (const file of [...workflowFiles, ...binaries, process.execPath, ...(ctx.run.spec.profileFile ? [ctx.run.spec.profileFile] : [])]) {
+      files[resolvedPath(file)] = fileHash(file);
+    }
+    if (ctx.run.spec.profileFile && stable(readJson(ctx.run.spec.profileFile)) !== stable(ctx.profile)) throw new Error('The profile changed before verification.');
+    return binaries;
+  }
+
+  function finish(result) {
+    writeJson(resultFile, { startedAt, finishedAt: iso(), inputs: attempt.inputs, commands, ...result });
+  }
+
+  function fail(error) {
+    const message = redact(error.message, secrets);
+    finish({ result: 'failed', error: message });
+    throw new Error(message);
+  }
+
+  return attempt;
 }

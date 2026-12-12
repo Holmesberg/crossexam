@@ -35,8 +35,10 @@ Options:
   --add-dir <dir>     Another folder agents may read (repeatable)
   --brief <file>      The brief for the plan workflow
   --source <file>     A file agents read first (repeatable)
-  --repo <dir>        Application Git repository for verify
-  --candidate <id>    Candidate commit for verify
+  --repo <dir>        Application Git repository for verify or preserve
+  --baseline <id>     Commit supplying preserve's pack and frozen tests
+  --candidate <id>    Candidate commit for verify or preserve
+  --pack <path>       Preserve pack in the baseline commit
   --without <id>      Revert this commit in verify's disposable copy (repeatable)
   --target <path>     What hunt searches: a folder or file (repeatable; default: the working folder)
   --slices <file>     Hunt: your own slices, JSON [{name, paths}]
@@ -53,6 +55,8 @@ Options:
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
   options: {
+    baseline: { type: 'string' },
+    pack: { type: 'string' },
     state: { type: 'string' },
     profile: { type: 'string' },
     cwd: { type: 'string' },
@@ -121,6 +125,9 @@ function summarize(run) {
   if (run.state === 'failed') console.log(run.error?.split('\n')[0]);
   if (run.output?.findings && run.state === 'done') console.log(`Findings: ${run.output.findings} (${run.output.surviving} surviving, ${run.output.rejected} rejected, control ${run.output.control})`);
   if (run.output?.evidence && run.state === 'done') console.log(`Evidence: ${run.output.evidence}`);
+  if (run.workflow === 'preserve' && ['done', 'awaiting_approval'].includes(run.state)) {
+    console.log(fs.readFileSync(path.join(runDir(state, run.id), 'preservation.md'), 'utf8'));
+  }
 }
 
 async function go(run, profile) {
@@ -142,8 +149,11 @@ switch (command) {
     if (!workflows[name]) fail(`Unknown workflow "${name}". Workflows: ${Object.keys(workflows).join(', ')}.`);
     const { file, profile } = loadProfile(options.profile);
     if (options.synthesizer && !['claude', 'codex'].includes(options.synthesizer)) fail('--synthesizer is claude or codex.');
-    if (name === 'verify') {
-      if (!options.repo || !options.candidate || !options.journey) fail('Verify needs --repo, --candidate and --journey.');
+    if (name === 'verify' || name === 'preserve') {
+      if (name === 'verify' && (!options.repo || !options.candidate || !options.journey)) fail('Verify needs --repo, --candidate and --journey.');
+      if (name === 'preserve' && (!options.repo || !options.baseline || !options.candidate || !options.pack || !file || !options.state)) {
+        fail('Preserve needs --repo, --baseline, --candidate, --pack, --profile and --state.');
+      }
       const repo = resolvedPath(options.repo);
       const directory = resolvedPath(state);
       if (inside(repo, directory) || inside(directory, repo)) fail('Verification state must be outside the application repository.');
@@ -154,6 +164,9 @@ switch (command) {
       inputs: {
         brief: options.brief ? path.resolve(options.brief) : undefined,
         sources: (options.source ?? []).map((source) => path.resolve(source)),
+        ...(name === 'preserve' && {
+          repo: path.resolve(options.repo), baseline: options.baseline, candidate: options.candidate, pack: options.pack,
+        }),
         ...(name === 'hunt' && {
           targets: (options.target ?? []).map((target) => path.resolve(target)),
           slicesFile: options.slices && path.resolve(options.slices),
@@ -174,15 +187,16 @@ switch (command) {
   }
   case 'resume': {
     const run = loadRun(state, rest[0]);
-    if (run.state === 'done' && run.workflow !== 'verify' && !Object.values(run.gates).some((gate) => changedGateFiles(runDir(state, run.id), gate).length)) {
+    const fresh = ['verify', 'preserve'].includes(run.workflow);
+    if (run.state === 'done' && !fresh && !Object.values(run.gates).some((gate) => changedGateFiles(runDir(state, run.id), gate).length)) {
       fail(`Run ${run.id} is already done.`);
     }
-    if (run.state === 'awaiting_approval') {
+    if (run.state === 'awaiting_approval' && !fresh) {
       console.log(`Run ${run.id} waits for approval of gate ${run.pause?.gate}. Rechecking the steps before it: only those whose inputs changed run again.`);
     }
     if (options.lane) run.spec.laneOverrides = { ...run.spec.laneOverrides, ...routes(options.lane) };
     const { file, profile } = loadProfile(options.profile ?? run.spec.profileFile ?? undefined);
-    if (run.workflow === 'verify') run.spec.profileFile = file;
+    if (fresh) run.spec.profileFile = file;
     await go(run, profile);
     break;
   }
