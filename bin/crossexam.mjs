@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { coverageReport, loadManifest, renderCoverage } from '../src/capabilities.mjs';
 import { execute } from '../src/engine.mjs';
 import { changedGateFiles, gateHashes } from '../src/gates.mjs';
 import { createLanes } from '../src/lanes/index.mjs';
@@ -23,6 +24,8 @@ Usage:
   crossexam submit <id> <step> <file>   Fulfil a waiting host step with the contents of <file>,
                                         optionally with --minutes and --tokens it took
   crossexam approve <id> --note <text>  Approve the waiting gate, in the approver's own words
+  crossexam coverage <manifest>         Read-only: print each capability's coverage, status and checks from a
+                                        capability manifest; exits non-zero when the manifest is invalid
   crossexam lanes                       Check which agent command lines are signed in
 
 Options:
@@ -245,6 +248,17 @@ switch (command) {
     appendEvent(state, run.id, { type: 'gate-approved', gate, note: options.note, fileHashes });
     writeReport(state, run);
     console.log(`Approved gate ${gate}. Continue with: crossexam resume ${run.id}`);
+    break;
+  }
+  case 'coverage': {
+    if (!rest[0]) fail('Usage: crossexam coverage <manifest>');
+    let manifest;
+    try {
+      manifest = loadManifest(path.resolve(rest[0]));
+    } catch (error) {
+      fail(error.code === 'ENOENT' ? `No manifest at ${rest[0]}.` : error.message);
+    }
+    console.log(renderCoverage(coverageReport(manifest)));
     break;
   }
   case 'lanes': {
