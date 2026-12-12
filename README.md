@@ -100,6 +100,36 @@ In a real hunt, keep the control file outside any folder the agents work in, so 
 
 If a command line isn't signed in, route its lane with `--lane claude=host` (or `codex=host`). Each hunter and skeptic step is then written to a prompt file for you or a calling session to answer with `crossexam submit`.
 
+## Coverage
+
+`crossexam coverage <manifest>` reads a capability manifest and prints, for each capability, how it is covered, its status and how many checks it has. It changes nothing and exits non-zero when the manifest is invalid, naming every problem.
+
+```json
+{
+  "capabilities": [
+    {
+      "id": "sign-in",
+      "name": "Owner signs in",
+      "coverage": "executable",
+      "status": "intended",
+      "checks": [{ "file": "test/sign-in.test.js", "pattern": "signs in" }],
+      "paths": ["src/auth/**"],
+      "upgradeRisk": "high",
+      "dependsOn": []
+    },
+    { "id": "export", "name": "Export", "coverage": "executable", "status": "known-defect", "issue": "#12", "checks": [{ "file": "test/export.test.js" }], "paths": ["src/export/*.js"], "dependsOn": ["sign-in"] }
+  ]
+}
+```
+
+- `id` and `name` are required, and ids are unique.
+- `coverage` is `executable`, `source`, `documentation`, `none` or `unknown`. `executable` needs at least one check.
+- `status` is `intended`, `known-defect` or `unverified`. A `known-defect` must also name its `issue`, an id or a URL.
+- `checks` is a list of `{ file, pattern? }`: a test file and an optional test-name pattern. `paths` is a list of globs (`**`, `*`, `?`; Windows backslashes are accepted). `upgradeRisk` is `low`, `medium`, `high` or `unknown`. `dependsOn` lists the ids of other capabilities in the same manifest.
+- Unknown fields or values, duplicate ids, a `dependsOn` naming a missing id, and a known defect without an issue are all rejected.
+
+Only a capability that is `intended` and has executable checks is shown as preserved. A known defect or an unverified capability never is, whatever its checks. The report ends with counts by coverage and status. `touched(manifest, changedFiles)` in `src/capabilities.mjs` returns the capabilities whose `paths` match any changed file; no command uses it yet.
+
 ## What it guarantees
 
 - **A fresh context per step.** No agent sees another's reasoning, only its written result.
