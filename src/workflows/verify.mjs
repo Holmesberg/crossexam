@@ -2,32 +2,16 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertReconciled, createSandbox, okay } from '../sandbox.mjs';
 import { beginAttempt, latestAttempt, recordCommand, redact, sameFiles, validCommands } from '../verify-receipts.mjs';
 import { inside, relativeFile, resolvedPath, runPolicy } from '../verify-policy.mjs';
 import { cleanGit, exportCandidate, hashCopy, resolveCandidate } from '../verify-source.mjs';
 import { fileHash, iso, readJson, sha256, stable, writeJson } from '../util.mjs';
 
 const workflowFiles = [
-  import.meta.url, '../verify-policy.mjs', '../verify-source.mjs', '../verify-receipts.mjs', '../lanes/fixed.mjs',
+  import.meta.url, '../sandbox.mjs', '../verify-policy.mjs', '../verify-source.mjs', '../verify-receipts.mjs', '../lanes/fixed.mjs',
   '../engine.mjs', '../store.mjs', '../util.mjs', '../../bin/crossexam.mjs',
 ].map((file) => fileURLToPath(new URL(file, import.meta.url)));
-
-const launchTest = `
-mkdir -p /tmp/crossexam-app
-cp -R "/candidate/$1/." /tmp/crossexam-app/
-cd /tmp/crossexam-app
-test ! -e node_modules
-ln -s /app/node_modules node_modules
-if [ -f /adapter/journey.test.ts ]; then
-  mkdir -p "$(dirname "$3")"
-  cp /adapter/journey.test.ts "$3"
-fi
-if [ "$2" = build ]; then
-  /app/node_modules/.bin/vite build
-fi
-shift 3
-exec node --import tsx --test --test-reporter=spec "$@"
-`;
 
 function configuration(profile, name) {
   const config = profile.verify;
@@ -53,9 +37,6 @@ function configuration(profile, name) {
   return { config, journey };
 }
 
-const okay = (result) => result.code === 0 && !result.error && !result.signal && !result.timedOut && !result.truncated;
-const bind = (source, destination, readonly = false) => ['--mount', `type=bind,source=${source},target=${destination}${readonly ? ',readonly' : ''}`];
-
 function screenshot(file) {
   const info = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!info?.isFile() || info.nlink !== 1 || info.size < 45 || info.size > 32 * 1024 * 1024) return null;
@@ -69,13 +50,7 @@ export default {
   name: 'verify',
   summary: 'Run a registered browser journey in a disposable, isolated container and record its evidence.',
   async run(ctx, { repo, candidate, without = [], journey: name }) {
-    const previous = latestAttempt(ctx.file('receipts'));
-    for (const marker of ['in-flight.json', 'resources.json']) {
-      if (previous && fs.existsSync(path.join(previous, marker))) {
-        throw new Error(`Reconciliation required before resume. Inspect ${path.join(previous, marker)}.`);
-      }
-    }
-
+    assertReconciled(latestAttempt(ctx.file('receipts')));
     const dir = beginAttempt(ctx.file('receipts'));
     const startedAt = iso();
     const deadline = Date.now() + Math.max(1, ctx.budget.totalMinutes * 60000 - ctx.run.elapsedMs);
@@ -180,79 +155,21 @@ export default {
         files[location] = hash;
         return [file, hash];
       }));
-      const dockerConfig = path.join(dir, 'docker-config');
-      fs.mkdirSync(dockerConfig);
-      const localSocket = process.platform === 'win32' ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock';
-      const docker = (args, options = {}) => invoke('docker', ['--host', localSocket, ...args], {
-        ...options, env: { DOCKER_CONFIG: dockerConfig },
-      });
-      async function imageId(ref) {
-        const receipt = await docker(['image', 'inspect', '--format', '{{.Id}}', ref]);
-        const id = receipt.stdout.trim();
-        if (!okay(receipt) || !/^sha256:[a-f0-9]{64}$/.test(id)) throw new Error(`Local image ${ref} is unavailable. See ${receipt.name}.stderr.txt.`);
-        return id;
-      }
-
-      const image = await imageId(config.image);
-      const databaseImage = await imageId(config.databaseImage);
+      const sandbox = createSandbox({ dir, invoke });
+      const image = await sandbox.imageId(config.image);
+      const databaseImage = await sandbox.imageId(config.databaseImage);
       inputs = { ...preparedInputs, source: sourceHash, image, databaseImage, fixtures: fixtureHashes, files, profile: sha256(stable(config)) };
-      const cleanup = [];
-      async function step(args, label, { timeoutMs, mutating = false, cleaning = false } = {}) {
-        const receipt = await docker(args, { timeoutMs, uncertain: mutating, cleaning });
-        if (!okay(receipt)) throw new Error(`${label} (exit ${receipt.code}). See ${receipt.name}.stderr.txt.`);
-        return receipt;
-      }
-      const [password] = secrets;
-      const databaseUrl = `postgresql://verify:${password}@${names.database}:5432/verify`;
-      const resources = path.join(dir, 'resources.json');
-      writeJson(resources, { names, localSocket, attempt: path.basename(dir) });
-      let failure;
-      let clean = true;
-      try {
-        await step(['network', 'create', '--driver', 'bridge', '--internal', '--ipv6=false', '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated', names.network], 'Isolated network setup failed', { mutating: true });
-        cleanup.unshift(['network', 'rm', names.network]);
-        await step(['run', '--pull', 'never', '--detach', '--rm', '--name', names.database, '--network', names.network,
-          '--tmpfs', '/var/lib/postgresql/data', '--env', 'POSTGRES_USER=verify', '--env', `POSTGRES_PASSWORD=${password}`,
-          '--env', 'POSTGRES_DB=verify', databaseImage], 'Database setup failed', { mutating: true });
-        cleanup.unshift(['rm', '--force', names.database]);
-        await step(['exec', names.database, '/bin/sh', '-ec', 'for i in $(seq 1 60); do pg_isready -h 127.0.0.1 -p 5432 -U verify -d verify && exit 0; sleep 1; done; exit 1'], 'Database readiness failed', { timeoutMs: 65000 });
-        const browserArgs = [
-          'run', '--pull', 'never', '--rm', '--name', names.browser, '--network', names.network, '--init',
-          '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--shm-size', '1g',
-          '--tmpfs', '/tmp:rw,exec,mode=1777', '--env', `TEST_DATABASE_URL=${databaseUrl}`,
-          '--env', `TEST_BROWSER_PORT=${journey.port}`, '--env', 'TEST_WITNESS_DIR=/witness',
-          '--env', 'NO_COLOR=1',
-          '--env', 'XDG_CACHE_HOME=/tmp/crossexam-cache', '--env', 'XDG_CONFIG_HOME=/tmp/crossexam-config',
-          ...Object.entries(journey.environment ?? {}).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-          ...bind(resolvedPath(source), '/candidate', true), ...bind(resolvedPath(witnessDir), '/witness'),
-          ...(adapter ? bind(resolvedPath(adapterDir), '/adapter', true) : []),
-          '--entrypoint', '/bin/sh', image, '-eu', '-c', launchTest, 'crossexam', journey.appDir,
-          browserAvailable && journey.buildWeb ? 'build' : 'no-build', entry.entry,
-          ...(entry.testName ? ['--test-name-pattern', entry.testName] : []), `./${entry.entry}`,
-        ];
-        const test = await step(browserArgs, browserAvailable ? 'Browser journey failed' : 'Closest available test failed', { timeoutMs: journey.timeoutSeconds * 1000, mutating: true });
+      await sandbox.run({
+        names, password: secrets[0], image, databaseImage, source, witnessDir, adapterDir: adapter && adapterDir,
+        appDir: journey.appDir, port: journey.port, environment: journey.environment, buildWeb: browserAvailable && journey.buildWeb,
+        entry: entry.entry, testName: entry.testName, timeoutMs: journey.timeoutSeconds * 1000,
+        label: browserAvailable ? 'Browser journey failed' : 'Closest available test failed',
+      }, (test) => {
         if (!browserAvailable) throw new Error(`Missing browser witness: ${journey.entry} is absent. ${journey.closest.missing ?? ''}`.trim());
         if (!/^ℹ pass [1-9]\d*\s*$/m.test(test.stdout) || !['fail', 'cancelled', 'skipped', 'todo'].every((key) => new RegExp(`^ℹ ${key} 0\\s*$`, 'm').test(test.stdout))) {
           throw new Error('Browser test runner reported no complete passing tests.');
         }
-      } catch (error) {
-        failure = error;
-      } finally {
-        clean = !fs.existsSync(path.join(dir, 'in-flight.json'));
-        if (clean) {
-          for (const args of cleanup) {
-            try {
-              await step(args, 'Run-owned resource cleanup failed', { timeoutMs: 15000, mutating: true, cleaning: true });
-            } catch (error) {
-              clean = false;
-              failure ??= error;
-              if (fs.existsSync(path.join(dir, 'in-flight.json'))) break;
-            }
-          }
-        }
-        if (clean) fs.unlinkSync(resources);
-      }
-      if (failure) throw failure;
+      });
       const witnesses = {};
       for (const name of journey.witnesses) {
         const location = path.join(witnessDir, name);
