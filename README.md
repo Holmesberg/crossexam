@@ -65,6 +65,8 @@ The test must bind its app server to `127.0.0.1` on `TEST_BROWSER_PORT`, use the
 
 Each attempt keeps its command receipts, redacted output and screenshot hashes. `resume` reuses a matching archived copy and refreshes Docker and browser evidence. If an attempt was interrupted, inspect `in-flight.json` and `resources.json` in the latest attempt. Reconcile the named Docker resources before clearing the markers and resuming.
 
+To run `verify` against your own local Docker daemon, use `npm run test:docker` (opt-in, not part of `npm test`). It builds one small image from a pinned `node` base with `tsx` and `pg` (needs the network once, free), uses `postgres:17-alpine`, and runs the unchanged workflow on a synthetic two-file app. It asserts that the network is internal with `gateway_mode_ipv4=isolated`, that nothing publishes a port, that the container reaches its database by name and cannot reach the internet or the host (with a control on the default network showing both are reachable there), that the root file system is read-only with every capability dropped, that bind mounts and the PNG witness work, that no password reaches the receipts, that resuming reuses the copy, and that a failing journey still removes every resource and keeps valid receipts. It removes only what it created.
+
 ## Hunt
 
 ```sh
@@ -132,7 +134,7 @@ If a command line isn't signed in, route its lane with `--lane claude=host` (or 
 
 ## Status
 
-Version 0.1 includes `plan`, the first browser pass of `verify` and `hunt`. Tests use fake command lines; `hunt`, per-pool budgets and the usage-limit pause have not yet run against real Claude or Codex, and `verify` has not run against a real Docker daemon. In the first live `plan` run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
+Version 0.1 includes `plan`, the first browser pass of `verify` and `hunt`. Tests use fake command lines; `hunt`, per-pool budgets and the usage-limit pause have not yet run against real Claude or Codex, and `verify` has run against a real Docker daemon only in the opt-in test described under Verify, on Docker Desktop for Windows (server 29.7.2). In the first live `plan` run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
 
 Next:
 - **The files an agent read in the cache key**, so that editing them reruns the steps that read them.
