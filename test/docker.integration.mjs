@@ -296,6 +296,7 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
     fs.writeFileSync(path.join(repo, 'probe.test.ts'), `
       import assert from 'node:assert/strict';
       import fs from 'node:fs';
+      import os from 'node:os';
       import test from 'node:test';
       import pg from 'pg';
       import { attempt, value } from './lib.ts';
@@ -304,6 +305,7 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
         assert.throws(() => fs.writeFileSync('/etc/probe', 'x'), { code: 'EROFS' });
         assert.throws(() => fs.appendFileSync('/app/lib.ts', 'x'), { code: 'EROFS' });
         fs.writeFileSync('.local/probe', 'x');
+        fs.writeFileSync(os.homedir() + '/.probe', 'x'); // Programs keep sockets and settings in the home folder.
         const client = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
         await client.connect();
         try {

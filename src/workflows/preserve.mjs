@@ -80,7 +80,7 @@ async function compare(ctx, attempt, inputs) {
     const names = { network: id + '-net', database: id + '-db', tests: id + '-tests' };
     const sources = pack.paths.map((file) => path.join(side === 'baseline' || pack.frozen.includes(file) ? before : after, file));
     const args = [
-      '--workdir', pack.root,
+      '--workdir', pack.root, '--env', 'HOME=/tmp',
       ...pack.paths.flatMap((file, i) => bind(resolvedPath(sources[i]), pack.root + '/' + file, true)),
       ...pack.writable.flatMap((file) => ['--tmpfs', `${pack.root}/${file}:rw,exec,mode=1777`]),
       ...Object.entries(pack.environment).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
