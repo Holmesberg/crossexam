@@ -203,6 +203,19 @@ test('an earlier failed assertion cannot hide an interrupted file', (t) => {
   assert.equal(summarize(comparison).counts.preserved, 0);
 });
 
+test('a file whose only test quits with exit code 0 is a failure, not an empty file', (t) => {
+  const candidate = run(t, { 'quits.mjs': `
+    import test from 'node:test';
+    test('check', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      process.exit(0);
+    });
+  ` });
+  assert.deepEqual(candidate.tests, []);
+  assert.deepEqual(candidate.failures.map((row) => [row.file, row.error.message]),
+    [['quits.mjs', 'Test process ended with unfinished tests.']]);
+});
+
 test('the reporter bounds messages and omits output, stacks and subsequent lines', (t) => {
   const output = report(t, { 'error.mjs': `
     import test from 'node:test';
