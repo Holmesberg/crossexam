@@ -65,12 +65,13 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
     created.image = true;
   });
 
-  // A listener on the host's own address: an isolated container must not be able to reach it.
+  // A listener on the host's own LAN address only, not every interface: an isolated container
+  // must not be able to reach it.
   const hostAddress = Object.values(os.networkInterfaces()).flat().find((entry) => entry.family === 'IPv4' && !entry.internal)?.address;
   let hostEndpoint = '';
   if (hostAddress) {
     listener = net.createServer((socket) => { hostConnections += 1; socket.destroy(); });
-    await new Promise((resolve) => listener.listen(0, '0.0.0.0', resolve));
+    await new Promise((resolve) => listener.listen(0, hostAddress, resolve));
     hostEndpoint = `${hostAddress}:${listener.address().port}`;
   }
 
