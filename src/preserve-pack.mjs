@@ -6,6 +6,8 @@ import { relativeFile, validateEnvironment } from './verify-policy.mjs';
 import { exportCandidate, resolveCandidate } from './verify-source.mjs';
 
 const within = (file, folder) => file === folder || file.startsWith(folder + '/');
+// A writable folder may lie outside the application, such as the home folder of the image's user.
+export const mountPath = (root, file) => file.startsWith('/') ? file : root + '/' + file;
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
 
 function fields(value, label, allowed) {
@@ -29,7 +31,7 @@ export function validatePack(pack) {
   relativeFile(pack.root.slice(1), 'root');
   for (const key of ['paths', 'frozen', 'tests', 'same', 'writable']) {
     strings(pack[key], key, ['paths', 'frozen', 'tests'].includes(key));
-    for (const file of pack[key]) relativeFile(file, key);
+    for (const file of pack[key]) relativeFile(key === 'writable' ? file.replace(/^\//, '') : file, key);
     if (new Set(pack[key]).size !== pack[key].length) throw new Error(`Duplicate path in ${key}.`);
   }
   for (const file of pack.frozen) if (!pack.paths.includes(file)) throw new Error(`Frozen path ${file} must be in paths.`);
@@ -42,8 +44,9 @@ export function validatePack(pack) {
     relativeFile(pack.build.command[0].replace(/^\.\//, ''), 'build command');
     mounts.push(relativeFile(pack.build.output, 'build.output'));
   }
+  const targets = mounts.map((file) => mountPath(pack.root, file));
   for (const [i, file] of mounts.entries()) {
-    if (/[",]/.test(pack.root + file) || mounts.slice(0, i).some((p) => within(file, p) || within(p, file))) {
+    if (/[",]/.test(targets[i]) || [...targets.slice(0, i), '/tmp', '/crossexam'].some((p) => within(targets[i], p) || within(p, targets[i]))) {
       throw new Error(`Unsafe or overlapping mount: ${file}`);
     }
   }

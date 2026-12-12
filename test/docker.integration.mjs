@@ -319,7 +319,7 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
     writeJson(path.join(repo, 'pack.json'), {
       appDir: '.', root: '/app', paths: ['lib.ts', 'probe.test.ts'], frozen: ['probe.test.ts'], same: [],
       imports: ['tsx'], tests: ['probe.test.ts'], concurrency: 1, timeoutSeconds: 120,
-      writable: ['.local'], environment: {}, databaseArgs: [],
+      writable: ['.local', '/root'], environment: {}, databaseArgs: [],
     });
     await git('add', '.');
     await git('commit', '-qm', 'frozen tests');

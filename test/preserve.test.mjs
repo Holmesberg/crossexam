@@ -261,9 +261,11 @@ test('Git archive attributes cannot silently remove a changed module', async (t)
 test('invalid packs fail validation before Docker', async (t) => {
   for (const bad of [{ unexpected: true }, { paths: [] }, { appDir: '..' }, { root: 'app' }, { root: '/app/../x' },
     { tests: ['tests-other/a'] }, { tests: ['tests/../x'] }, { frozen: ['other'] }, { imports: ['--eval'] }, { same: [2] },
-    { databaseArgs: {} }, { writable: ['tests/x'] }, { writable: ['node_modules'] }, { environment: { TEST_DATABASE_URL: 'x' } },
+    { databaseArgs: {} }, { writable: ['tests/x'] }, { writable: ['node_modules'] }, { writable: ['/project/tests/x'] },
+    { writable: ['/tmp/x'] }, { writable: ['/'] }, { writable: ['/home/../etc'] }, { environment: { TEST_DATABASE_URL: 'x' } },
     { timeoutSeconds: 0 }, { concurrency: 1.5 }, { build: { ...build, other: 2 } }, { build: { ...build, output: '../dist' } },
     { capabilities: '/abs' }]) assert.throws(() => validatePack({ ...pack, ...bad }), Error, JSON.stringify(bad));
+  assert.doesNotThrow(() => validatePack({ ...pack, writable: ['.local', '/home/someone'] }));
   const f = setup(t, {}, { tests: ['src/value.mjs'] });
   assert.match((await f.go()).error, /outside frozen/);
   assert.deepEqual(f.calls(), []);

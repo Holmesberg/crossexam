@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isPreserved } from '../capabilities.mjs';
 import { changedGateFiles } from '../gates.mjs';
-import { imageBlob, prepare } from '../preserve-pack.mjs';
+import { imageBlob, mountPath, prepare } from '../preserve-pack.mjs';
 import { compareResults, identity, needsRerun, parseResults, summarize } from '../results.mjs';
 import { bind, createSandbox } from '../sandbox.mjs';
 import { fileHash, sha256, stable, writeJson } from '../util.mjs';
@@ -80,9 +80,9 @@ async function compare(ctx, attempt, inputs) {
     const names = { network: id + '-net', database: id + '-db', tests: id + '-tests' };
     const sources = pack.paths.map((file) => path.join(side === 'baseline' || pack.frozen.includes(file) ? before : after, file));
     const args = [
-      '--workdir', pack.root, '--env', 'HOME=/tmp',
+      '--workdir', pack.root,
       ...pack.paths.flatMap((file, i) => bind(resolvedPath(sources[i]), pack.root + '/' + file, true)),
-      ...pack.writable.flatMap((file) => ['--tmpfs', `${pack.root}/${file}:rw,exec,mode=1777`]),
+      ...pack.writable.flatMap((file) => ['--tmpfs', mountPath(pack.root, file) + ':rw,exec,mode=1777']),
       ...Object.entries(pack.environment).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
     ];
     if (pack.build) {

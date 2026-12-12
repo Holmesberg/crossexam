@@ -84,7 +84,7 @@ To check a refactor, put `image`, `databaseImage`, `stateRoot` and `protected` u
 }
 ```
 
-Both commits run the baseline's pack and frozen files at `root`, each with its own database. Files in `same` must match both commits and the image. Paths inside the pack are relative to `appDir`. Optional `build` takes a `command` array and an `output` folder. Optional `capabilities` points to a baseline manifest with repository-relative change globs and app-relative test files.
+Both commits run the baseline's pack and frozen files at `root`, each with its own database. Files in `same` must match both commits and the image. Paths inside the pack are relative to `appDir`. Containers are read-only apart from `/tmp` and the empty in-memory folders in `writable`. If a program under test writes to its user's home folder, add that folder there as an absolute path. Optional `build` takes a `command` array and an `output` folder. Optional `capabilities` points to a baseline manifest with repository-relative change globs and app-relative test files.
 
 Read `preservation.md` for the verdict and `preservation.json` for each test. Changed frozen files are listed even on a clean run. Unresolved changes, flaky results or uncovered capabilities open the `behavior` gate. Approve in your own words and resume for a fresh comparison. Incomplete results stop the run. No agents start.
 
