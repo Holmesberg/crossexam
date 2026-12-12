@@ -21,9 +21,14 @@ function strings(value, label, required = false) {
   }
 }
 
+function command(argv, label) {
+  strings(argv, label, true);
+  relativeFile(argv[0].replace(/^\.\//, ''), label.replace('.', ' '));
+}
+
 export function validatePack(pack) {
   fields(pack, 'pack', ['appDir', 'root', 'paths', 'frozen', 'same', 'imports', 'tests', 'concurrency',
-    'timeoutSeconds', 'environment', 'databaseArgs', 'writable', 'build', 'capabilities']);
+    'timeoutSeconds', 'environment', 'databaseArgs', 'writable', 'build', 'seed', 'capabilities']);
   if (pack.appDir !== '.') relativeFile(pack.appDir, 'appDir');
   if (typeof pack.root !== 'string' || !pack.root.startsWith('/') || /^\/(?:tmp|crossexam)(?:\/|$)/.test(pack.root)) {
     throw new Error('Expected an absolute application root outside /tmp and /crossexam.');
@@ -37,11 +42,11 @@ export function validatePack(pack) {
   for (const file of pack.frozen) if (!pack.paths.includes(file)) throw new Error(`Frozen path ${file} must be in paths.`);
   for (const file of pack.tests) if (!pack.frozen.some((folder) => within(file, folder))) throw new Error(`Test ${file} is outside frozen paths.`);
   if (pack.capabilities !== undefined) relativeFile(pack.capabilities, 'capabilities');
+  if (pack.seed !== undefined) command(pack.seed, 'seed');
   const mounts = ['node_modules', ...pack.paths, ...pack.writable];
   if (pack.build !== undefined) {
     fields(pack.build, 'build', ['command', 'output']);
-    strings(pack.build.command, 'build.command', true);
-    relativeFile(pack.build.command[0].replace(/^\.\//, ''), 'build command');
+    command(pack.build.command, 'build.command');
     mounts.push(relativeFile(pack.build.output, 'build.output'));
   }
   const targets = mounts.map((file) => mountPath(pack.root, file));
