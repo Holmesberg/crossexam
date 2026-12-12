@@ -144,10 +144,12 @@ export function createSandbox({ dir, invoke }) {
   }
 
   function tests(options, args) {
-    const { names, timeoutMs } = options;
-    return withDatabase(options, (url) => processResult([
-      ...application(names.tests, names.network), '--env', `TEST_DATABASE_URL=${url}`, ...args,
-    ], timeoutMs));
+    const { names, timeoutMs, seed, side } = options;
+    return withDatabase(options, async (url, step) => {
+      const container = (name, argv) => [...application(name, names.network), '--env', `TEST_DATABASE_URL=${url}`, ...argv];
+      if (seed) await step(container(names.seed, seed), `${side} seed failed`, { timeoutMs, mutating: true });
+      return processResult(container(names.tests, args), timeoutMs);
+    });
   }
 
   return { imageId, run, offline, tests };

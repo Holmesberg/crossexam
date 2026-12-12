@@ -293,6 +293,15 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
   await t.test('preserve compares frozen tests at /app on isolated, read-only containers and cleans up', async () => {
     const file = path.join(repo, 'lib.ts');
     fs.appendFileSync(file, '\nexport const value = 42;\n');
+    fs.writeFileSync(path.join(repo, 'seed.mjs'), `
+      import pg from 'pg';
+      const client = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+      await client.connect();
+      try {
+        await client.query('create table saved (answer integer)');
+        await client.query('insert into saved values (42)');
+      } finally { await client.end(); }
+    `);
     fs.writeFileSync(path.join(repo, 'probe.test.ts'), `
       import assert from 'node:assert/strict';
       import fs from 'node:fs';
@@ -309,7 +318,7 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
         const client = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
         await client.connect();
         try {
-          assert.equal((await client.query('select 42 as answer')).rows[0].answer, 42);
+          assert.deepEqual((await client.query('select answer from saved')).rows, [{ answer: 42 }]);
         } finally { await client.end(); }
         assert.equal((await attempt('1.1.1.1', 443)).reached, false);
         assert.doesNotMatch(fs.readFileSync('/proc/net/route', 'utf8'), /^\\S+\\s+00000000\\s/m);
@@ -317,7 +326,8 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
       test('value', () => assert.equal(value, 42));
     `);
     writeJson(path.join(repo, 'pack.json'), {
-      appDir: '.', root: '/app', paths: ['lib.ts', 'probe.test.ts'], frozen: ['probe.test.ts'], same: [],
+      appDir: '.', root: '/app', paths: ['lib.ts', 'seed.mjs', 'probe.test.ts'], frozen: ['probe.test.ts'], same: [],
+      seed: ['node', 'seed.mjs'],
       imports: ['tsx'], tests: ['probe.test.ts'], concurrency: 1, timeoutSeconds: 120,
       writable: ['.local', '/root'], environment: {}, databaseArgs: [],
     });

@@ -55,6 +55,27 @@ function setup(t, edits = {}, options = {}, mode = 'normal') {
       assert.equal(fs.existsSync('tests/extra'), false);
       ${options.build ? "assert.equal(fs.readFileSync('dist/built', 'utf8'), 'yes');" : ''}
     });`);
+  if (mode === 'stored') {
+    writeJson(path.join(repo, 'empty.json'), { ...pack, ...options, seed: undefined });
+    writeText(path.join(repo, 'app/src/key.mjs'), "export default 'old';");
+    writeText(path.join(repo, 'app/src/seed.mjs'), `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import key from './key.mjs';
+      assert.equal(process.env.TEST_X, '1');
+      assert.equal(fs.readFileSync('dist/built', 'utf8'), 'yes');
+      assert.equal(fs.readFileSync(process.env.TEST_DB_FILE, 'utf8'), '{}');
+      fs.writeFileSync(process.env.TEST_DB_FILE, JSON.stringify({ [key]: 'saved' }));`);
+    writeText(path.join(repo, 'app/tests/stored.mjs'), `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import test from 'node:test';
+      import key from '../src/key.mjs';
+      test('read stored data', () => {
+        const data = JSON.parse(fs.readFileSync(process.env.TEST_DB_FILE));
+        assert.equal(data[key], Object.keys(data).length ? 'saved' : undefined);
+      });`);
+  }
   if (options.capabilities) writeJson(path.join(repo, 'app/tests/caps.json'), { capabilities: [
     { id: 'gap', name: 'No checks', status: 'intended', coverage: 'none', paths: ['app/src/**'] },
     ...['value', 'control', 'absent'].map((pattern) => ({ id: pattern, name: pattern, status: 'intended', coverage: 'executable',
@@ -77,15 +98,18 @@ function setup(t, edits = {}, options = {}, mode = 'normal') {
   }
   const candidate = commit();
   writeText(path.join(repo, 'pack.json'), 'invalid on disk');
-  const inputs = { repo, pack: 'pack.json', baseline, candidate: mode === 'self' ? baseline : candidate };
-  const run = createRun(state, { workflow: 'preserve', spec: { profileFile, inputs } });
-  const dir = runDir(state, run.id);
   const lanes = { fixed: fixedLane({ docker: [process.execPath, fixture, root] }) };
-  const go = () => execute({ state, run: loadRun(state, run.id), lanes, workflow: workflows.preserve, profile });
   const calls = () => fs.existsSync(path.join(root, 'calls')) ? fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\n').map(JSON.parse) : [];
-  const cli = (...args) => execFileSync(process.execPath, ['bin/crossexam.mjs', ...args, run.id, '--state', state], { encoding: 'utf8' });
-  return { dir, go, cli, calls, profile, profileFile, attempt: () => latestAttempt(path.join(dir, 'receipts')),
-    report: () => readJson(path.join(dir, 'preservation.json'), null), md: () => fs.readFileSync(path.join(dir, 'preservation.md'), 'utf8') };
+  function withPack(pack) {
+    const inputs = { repo, pack, baseline, candidate: mode === 'self' ? baseline : candidate };
+    const run = createRun(state, { workflow: 'preserve', spec: { profileFile, inputs } });
+    const dir = runDir(state, run.id);
+    const go = () => execute({ state, run: loadRun(state, run.id), lanes, workflow: workflows.preserve, profile });
+    const cli = (...args) => execFileSync(process.execPath, ['bin/crossexam.mjs', ...args, run.id, '--state', state], { encoding: 'utf8' });
+    return { dir, go, cli, calls, profile, profileFile, withPack, attempt: () => latestAttempt(path.join(dir, 'receipts')),
+      report: () => readJson(path.join(dir, 'preservation.json'), null), md: () => fs.readFileSync(path.join(dir, 'preservation.md'), 'utf8') };
+  }
+  return withPack('pack.json');
 }
 
 async function review(f) {
@@ -125,6 +149,46 @@ test('baseline against itself finishes, uses no agents and tracks sources, outpu
   assert.equal(failed.state, 'failed');
   assert.equal(failed.output, undefined);
   assert.doesNotMatch(f.cli('status'), /Verdict \*\*preserved/);
+});
+
+test('only a baseline seed exposes a renamed storage key, including on both reruns', async (t) => {
+  const edits = {
+    'app/src/key.mjs': "export default 'new';",
+    'app/src/seed.mjs': 'process.exit(9);',
+    'app/src/build.mjs': "import fs from 'node:fs'; fs.writeFileSync('dist/built', 'candidate');",
+  };
+  const f = setup(t, edits, { build, seed: ['node', 'src/seed.mjs'], tests: ['tests/a.mjs', 'tests/stored.mjs'] }, 'stored');
+  const empty = f.withPack('empty.json');
+  const result = await empty.go();
+  assert.equal(result.state, 'done', result.error);
+  assert.equal(empty.report().verdict, 'preserved');
+  assert.equal(empty.report().counts.preserved, 2);
+  assert.doesNotMatch(empty.md(), /data written by the baseline/);
+  assert.equal(empty.calls().filter((args) => args[0] === 'run').length, 7); // lock, two builds, two databases, two tests
+
+  const report = await review(f);
+  assert.deepEqual(report.tests.map((row) => [row.name, row.class]), [['value', 'preserved'], ['read stored data', 'regressed']]);
+  assert.match(f.md(), /Each side started on data written by the baseline\./);
+  const seeds = readJson(path.join(f.attempt(), 'result.json')).commands.filter(({ name }) => name.endsWith('-docker-run'))
+    .map(({ name }) => readJson(path.join(f.attempt(), name + '.json')).command.args).filter((args) => args.includes('src/seed.mjs'));
+  assert.deepEqual(seeds.map((args) => args[args.indexOf('--name') + 1].split('-').slice(-3).join('-')),
+    ['baseline-0-seed', 'candidate-0-seed', 'baseline-1-seed', 'candidate-1-seed', 'baseline-2-seed', 'candidate-2-seed']);
+  for (const args of seeds) assert.ok(args.some((arg) => arg.startsWith('TEST_DATABASE_URL=postgresql://verify:[redacted]@')));
+});
+
+test('a failing candidate-side seed stops before tests, leaves no verdict and cleans up', async (t) => {
+  const seed = ['node', '--eval', "if (process.env.TEST_DATABASE_URL.includes('candidate-0-db')) process.exit(7)"];
+  const f = setup(t, {}, { seed });
+  const result = await f.go();
+  assert.equal(result.state, 'failed');
+  assert.match(result.error, /candidate seed failed.*7/);
+  assert.equal(f.report(), null);
+  const calls = f.calls();
+  assert.equal(calls.filter((args) => args.includes('--test')).length, 1);
+  const name = calls.at(-3)[calls.at(-3).indexOf('--name') + 1];
+  assert.match(name, /candidate-0-seed$/);
+  assert.deepEqual(calls.slice(-2), [['rm', '--force', name.replace(/seed$/, 'db')], ['network', 'rm', name.replace(/seed$/, 'net')]]);
+  for (const marker of ['resources.json', 'in-flight.json']) assert.ok(!fs.existsSync(path.join(f.attempt(), marker)));
 });
 
 test('only the regression is blamed, both sides rerun only its file, and approvals bind the evidence', async (t) => {
@@ -264,7 +328,8 @@ test('invalid packs fail validation before Docker', async (t) => {
     { databaseArgs: {} }, { writable: ['tests/x'] }, { writable: ['node_modules'] }, { writable: ['/project/tests/x'] },
     { writable: ['/tmp/x'] }, { writable: ['/'] }, { writable: ['/home/../etc'] }, { environment: { TEST_DATABASE_URL: 'x' } },
     { timeoutSeconds: 0 }, { concurrency: 1.5 }, { build: { ...build, other: 2 } }, { build: { ...build, output: '../dist' } },
-    { capabilities: '/abs' }]) assert.throws(() => validatePack({ ...pack, ...bad }), Error, JSON.stringify(bad));
+    { seed: null }, { seed: 'node' }, { seed: [] }, { seed: [''] }, { seed: ['node', 2] }, { seed: ['node', 'a\0b'] },
+    { seed: ['../node'] }, { seed: ['/bin/node'] }, { capabilities: '/abs' }]) assert.throws(() => validatePack({ ...pack, ...bad }), Error, JSON.stringify(bad));
   assert.doesNotThrow(() => validatePack({ ...pack, writable: ['.local', '/home/someone'] }));
   const f = setup(t, {}, { tests: ['src/value.mjs'] });
   assert.match((await f.go()).error, /outside frozen/);

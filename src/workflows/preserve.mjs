@@ -19,12 +19,13 @@ const workflowFiles = [
 const reports = ['preservation.json', 'preservation.md'];
 const fullName = (test) => [...test.ancestry, test.name].join(' ');
 
-function markdown(report) {
+function markdown(report, seeded) {
   const { verdict, counts, tests, failures, changedFrozen, uncovered, buildFailure, flakyFiles } = report;
   const lines = [
     verdict === 'preserved' ? 'The candidate preserved the tested behavior.' : 'The owner needs to review the changes before accepting the candidate.',
     '', Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(', '), '',
   ];
+  if (seeded) lines.push('Each side started on data written by the baseline.', '');
   if (buildFailure) lines.push(buildFailure, '');
   for (const row of tests) {
     if (row.class !== 'preserved') lines.push(`- ${row.file} · ${fullName(row)} · **${row.class}** · ${row.message}`);
@@ -75,6 +76,7 @@ async function compare(ctx, attempt, inputs) {
   const built = {};
   const buildHashes = {};
   let buildFailure;
+  let seed;
   async function run(side, requested, round = 0) {
     const id = `${stem}-${side}-${round}`;
     const names = { network: id + '-net', database: id + '-db', tests: id + '-tests' };
@@ -103,8 +105,14 @@ async function compare(ctx, attempt, inputs) {
       args.push(...bind(built[side], target, true));
     }
     const output = outputFolder(dir, side + '-' + round);
-    policy(names, [...sources, reporter, output, ...(built[side] ? [built[side]] : [])]);
-    await sandbox.tests({ names, databaseImage, password, databaseArgs: pack.databaseArgs, timeoutMs }, [
+    const buildMounts = built[side] ? [built[side]] : [];
+    if (pack.seed && side === 'baseline') {
+      const [command, ...argv] = pack.seed;
+      seed = { mounts: [...sources, ...buildMounts], args: [...args, '--entrypoint', command, image, ...argv] };
+    }
+    if (seed) names.seed = id + '-seed';
+    policy(names, [...sources, reporter, output, ...buildMounts, ...(side === 'candidate' && seed ? seed.mounts : [])]);
+    await sandbox.tests({ names, databaseImage, password, databaseArgs: pack.databaseArgs, timeoutMs, side, seed: seed?.args }, [
       ...args, ...bind(reporter, '/crossexam/reporter', true), ...bind(output, '/crossexam/results'),
       '--entrypoint', 'node', image, ...pack.imports.flatMap((name) => ['--import', name]),
       '--test', `--test-concurrency=${pack.concurrency}`, '--test-reporter=file:///crossexam/reporter/reporters/node-test.mjs',
@@ -163,7 +171,7 @@ async function compare(ctx, attempt, inputs) {
   }));
   const verdict = clean && !buildFailure && !flaky.size && !uncovered.length ? 'preserved' : 'review';
   return { verdict, counts, tests, failures, buildFailure, flakyFiles: [...flaky], changedFrozen, uncovered,
-    ...commits, pack: inputs.pack, image, databaseImage };
+    ...commits, pack: inputs.pack, image, databaseImage, seeded: Boolean(pack.seed && !buildFailure) };
 }
 
 export default {
@@ -175,7 +183,7 @@ export default {
     const { dir, files, commands, password } = attempt;
     let report;
     try {
-      const result = await compare(ctx, attempt, inputs);
+      const { seeded, ...result } = await compare(ctx, attempt, inputs);
       report = JSON.parse(JSON.stringify(result, (_, value) => typeof value === 'string' ? redact(value, [password]) : value));
       if (!sameFiles(files) || hashCopy(path.join(dir, 'source')) !== attempt.inputs.source || !validCommands(dir, commands)) {
         throw new Error('Verification inputs or receipts changed during the attempt.');
@@ -184,7 +192,7 @@ export default {
       const gate = ctx.run.gates.behavior;
       if (gate?.status === 'approved' && changedGateFiles(ctx.dir, gate).length) gate.status = 'awaiting';
       writeJson(ctx.file(reports[0]), report);
-      ctx.write(reports[1], markdown(report));
+      ctx.write(reports[1], markdown(report, seeded));
       for (const file of reports) files[ctx.file(file)] = fileHash(ctx.file(file));
       attempt.finish({ result: 'compared', files, outputs, sourceAttempt: path.basename(dir) });
     } catch (error) {

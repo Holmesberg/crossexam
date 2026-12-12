@@ -19,6 +19,7 @@ for (const [i, arg] of args.entries()) {
 }
 fs.appendFileSync(path.join(control, 'calls'), JSON.stringify(args.map((arg) => arg.replace(/^(?:TEST_DATABASE_URL|POSTGRES_PASSWORD)=.*/, 'hidden'))) + '\n');
 if (args[0] === 'image') console.log('sha256:' + (args.at(-1) === 'db' ? 'b' : 'a').repeat(64));
+if (args[0] === 'run' && args.includes('--detach')) fs.writeFileSync(path.join(control, name), '{}', { flag: 'wx' });
 if (args[0] !== 'run' || !args.includes('--entrypoint')) process.exit(0);
 
 const argv = args.slice(args.indexOf('--entrypoint') + 3);
@@ -27,7 +28,20 @@ assert.equal(option('--pull'), 'never');
 assert.equal(option('--security-opt'), 'no-new-privileges');
 assert.equal(option('--cap-drop'), 'ALL');
 assert.ok(args.includes('--read-only'));
-if (!argv.includes('--test')) assert.equal(option('--network'), 'none');
+const seed = name.endsWith('-seed');
+if (seed || argv.includes('--test')) {
+  const database = new URL(env.TEST_DATABASE_URL).hostname;
+  assert.equal(database, name.replace(/(tests|seed)$/, 'db'));
+  assert.equal(option('--network'), database.replace(/db$/, 'net'));
+  env.TEST_DB_FILE = path.join(control, database);
+  assert.ok(fs.existsSync(env.TEST_DB_FILE));
+} else assert.equal(option('--network'), 'none');
+if (seed) {
+  assert.equal(JSON.parse(fs.readFileSync('resources.json')).names.seed, name);
+  assert.ok(JSON.parse(fs.readFileSync('in-flight.json')).command.args.includes(name));
+  assert.ok(args.includes('/project/.local:rw,exec,mode=1777'));
+  assert.ok(!args.some((arg) => arg.includes('target=/crossexam/')));
+}
 if (argv[0] === '-e') {
   assert.equal(argv[2], '/project/lock');
   argv[2] = path.join(control, 'image-lock');
@@ -48,13 +62,11 @@ for (const arg of args.filter((a) => a.startsWith('type=bind'))) {
     reporter = source;
   } else {
     assert.ok(target.startsWith(root + '/'));
-    assert.equal(Boolean(readonly), argv.includes('--test') || target !== '/project/dist');
+    assert.equal(Boolean(readonly), seed || argv.includes('--test') || target !== '/project/dist');
     fs.cpSync(source, path.join(cwd, target.slice(root.length)), { recursive: true });
   }
 }
 if (argv.includes('--test')) {
-  assert.equal(option('--network'), name.replace(/tests$/, 'net'));
-  assert.ok(env.TEST_DATABASE_URL.includes(name.replace(/tests$/, 'db')));
   if (mode === 'missing') argv.splice(argv.indexOf('./tests/a.mjs'), 1);
   const both = ['tests/a.mjs', 'tests/b.mjs'];
   const [files, source] = { silent: [['tests/a.mjs'], ''], skipped: [both, "import test from 'node:test'; test.skip('later');"] }[mode] ?? [[]];
@@ -65,7 +77,7 @@ if (argv.includes('--test')) {
   }
 }
 const child = spawnSync(process.execPath, argv, { cwd, env, stdio: 'inherit' });
-if (!output && child.status === 0) {
+if (!output && !seed && child.status === 0) {
   const dest = args.find((a) => a.endsWith(',target=/project/dist')).split(',')[1].slice(7);
   fs.cpSync(path.join(cwd, 'dist'), dest, { recursive: true });
 }
