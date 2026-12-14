@@ -5,7 +5,7 @@ import { addUsage, isUsageLimit, poolBlock, poolName, poolState } from './pools.
 import { redact } from './redact.mjs';
 import { acquire, appendEvent, runDir, saveRun } from './store.mjs';
 import { writeReport } from './report.mjs';
-import { iso, missingRequired, parseJsonLoose, sha256, stable, writeJson, writeText } from './util.mjs';
+import { iso, parseJsonLoose, schemaErrors, sha256, stable, writeJson, writeText } from './util.mjs';
 
 export class Pause extends Error {
   constructor(state, detail = {}) {
@@ -141,10 +141,13 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
 
   function finishFromFiles(id, schema) {
     const text = fs.readFileSync(path.join(stepDir(id), 'output.md'), 'utf8');
-    if (!schema) return { text, json: undefined };
+    if (!schema) {
+      if (!text.trim()) throw new Error(`Step ${id}: the answer is empty.`);
+      return { text, json: undefined };
+    }
     const json = parseJsonLoose(text);
-    const missing = missingRequired(schema, json);
-    if (json === undefined || missing.length) throw new Error(`Step ${id}: the output is not JSON with ${missing.join(', ') || 'the schema'}.`);
+    const errors = json === undefined ? ['the answer is not JSON'] : schemaErrors(schema, json);
+    if (errors.length) throw new Error(`Step ${id}: ${errors.slice(0, 3).join('; ')}.`);
     writeJson(path.join(stepDir(id), 'output.json'), json);
     return { text: JSON.stringify(json, null, 2), json };
   }
@@ -227,11 +230,20 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       );
       const record = run.steps[id];
       if (record?.hash === hash && record.status === 'done') {
-        if (blind) {
-          record.blindness = blindness(stepDir(id), record.lane, prompt, blind);
-          save();
+        // A kept answer that is missing or no longer fits is run again, not trusted and not allowed to stop every resume.
+        let kept;
+        try {
+          kept = finishFromFiles(id, schema);
+        } catch (error) {
+          log({ type: 'kept-answer-unusable', id, error: error.message });
         }
-        return { ...finishFromFiles(id, schema), lane: record.lane, cached: true, blindness: record.blindness };
+        if (kept) {
+          if (blind) {
+            record.blindness = blindness(stepDir(id), record.lane, prompt, blind);
+            save();
+          }
+          return { ...kept, lane: record.lane, cached: true, blindness: record.blindness };
+        }
       }
       if (record?.hash === hash && record.status === 'submitted') return hostStep({ id, hash, wanted, role, prompt, schema, blind });
       const lane = await resolveLane(wanted);
@@ -271,10 +283,10 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         })).catch((error) => ({ ok: false, error: String(error?.message ?? error) }));
         if (result.error) result.error = redact(result.error);
         if (result.ok && schema) {
-          const missing = missingRequired(schema, result.json);
-          if (missing.length) Object.assign(result, { ok: false, error: `structured output lacks ${missing.join(', ')}` });
+          const errors = result.json === undefined ? ['no structured answer'] : schemaErrors(schema, result.json);
+          if (errors.length) Object.assign(result, { ok: false, error: `the answer doesn't fit its format: ${errors.slice(0, 3).join('; ')}` });
           else result.text = JSON.stringify(result.json, null, 2);
-        }
+        } else if (result.ok && !String(result.text ?? '').trim()) Object.assign(result, { ok: false, error: 'the answer is empty' });
         if (result.ok) writeText(path.join(stepDir(id), 'output.md'), result.text ?? '');
         if (result.ok && result.json !== undefined) writeJson(path.join(stepDir(id), 'output.json'), result.json);
         reserved.set(pool, reserved.get(pool) - wantMs);

@@ -144,7 +144,7 @@ function summarize(run) {
   }
   if (run.state === 'waiting_host') console.log(`Waiting for a host: crossexam pending ${run.id}`);
   if (run.state === 'failed') console.log(run.error?.split('\n')[0]);
-  if (run.output?.findings && run.state === 'done') console.log(`Findings: ${run.output.findings} (${run.output.surviving} surviving, ${run.output.rejected} rejected, control ${run.output.control})`);
+  if (run.output?.findings && run.state === 'done') console.log(`Findings: ${run.output.findings} (${run.output.surviving} surviving, ${run.output.rejected} rejected, control ${run.output.control})${run.output.sameFamily ? `. ${run.output.sameFamily} were hunted and judged by the same model family, so they had no cross-check` : ''}`);
   if (run.output?.evidence && run.state === 'done') console.log(`Evidence: ${run.output.evidence}`);
   if (run.output?.browser === 'unproven' && run.state === 'done') console.log('crossexam did not check that a browser made the screenshots. Open them before relying on this pass.');
   if (run.workflow === 'preserve' && ['done', 'awaiting_approval'].includes(run.state)) {

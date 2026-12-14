@@ -172,7 +172,8 @@ export default {
     hunted.forEach((result, index) => {
       result.json.findings.forEach((finding, number) => {
         const id = `${step(slices[index].name)}-${number + 1}`;
-        const record = { id, slice: slices[index].name, hunter: result.lane, ...finding };
+        // The skeptic comes from the other family than the one the slice was given to, whoever answered for it.
+        const record = { id, slice: slices[index].name, hunter: lanes[index % 2], answeredBy: result.lane, ...finding };
         if (usable(finding)) candidates.push(record);
         else rejected.push({ ...record, reason: 'no runnable witness, or the claim, file or mechanism is empty; not sent to a skeptic' });
       });
@@ -191,7 +192,11 @@ export default {
     const surviving = [];
     candidates.forEach((finding, index) => {
       const { json, lane } = verdicts[index];
-      const record = { ...finding, skeptic: { lane, verdict: json.verdict, reason: json.reason, evidence: json.evidence } };
+      // A host stands in for the family it was asked as. Routing one command line to the other leaves a single family on both sides.
+      const routed = (asked) => (['claude', 'codex'].includes(ctx.run.spec.laneOverrides?.[asked]) ? ctx.run.spec.laneOverrides[asked] : asked);
+      const family = (asked, answered) => (answered === 'host' || !answered ? routed(asked) : answered);
+      const sameFamily = family(finding.hunter, finding.answeredBy) === family(otherLane(finding.hunter), lane);
+      const record = { ...finding, skeptic: { lane, verdict: json.verdict, reason: json.reason, evidence: json.evidence }, ...(sameFamily && { sameFamily }) };
       (json.verdict === 'confirmed' ? surviving : rejected).push(record);
     });
     const judged = control && { ...judgeControl(control, surviving), defects: control.defects.length, falseFindings: control.falseFindings.length };
@@ -200,6 +205,7 @@ export default {
       slices,
       surviving: surviving.map(({ planted, ...rest }) => ({ ...rest, ...(planted && { planted }) })),
       rejected,
+      sameFamily: [...surviving, ...rejected].filter((finding) => finding.sameFamily).length,
       control: judged ?? { status: 'not run', note: 'No control file: nothing shows this hunt can find a known defect or refuse a known false one.' },
     };
     writeJson(ctx.file('findings.json'), result);
@@ -209,6 +215,6 @@ export default {
       if (judged.acceptedFalseFindings.length) parts.push(`accepted planted false finding(s) ${judged.acceptedFalseFindings.join(', ')}`);
       throw new Error(`Hunt control failed: ${parts.join('; ')}. See findings.json; do not trust this hunt.`);
     }
-    return { findings: ctx.file('findings.json'), surviving: surviving.length, rejected: rejected.length, control: result.control.status };
+    return { findings: ctx.file('findings.json'), surviving: surviving.length, rejected: rejected.length, sameFamily: result.sameFamily, control: result.control.status };
   },
 };

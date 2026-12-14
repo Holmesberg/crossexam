@@ -190,7 +190,7 @@ ${anonymized(drafts, critiques, order)}`,
 
 export function renderLoss(check, checker, order) {
   const lines = [`# Loss check by ${title(checker)}`, ''];
-  if (!check.losses.length) lines.push('Nothing material was lost.');
+  if (!check.losses.length) lines.push(check.complete ? 'Nothing material was lost.' : 'The checker judged the synthesis incomplete but named no loss, so nothing was revised. Compare the synthesis with the drafts yourself.');
   else {
     lines.push(check.complete ? 'Judged complete, with these notes:' : 'Losses reported, and given to the synthesizer to revise:', '');
     lines.push(...check.losses.map((loss) => `- **${loss.kind}**: ${loss.item} (from ${loss.source}). ${loss.why}`));

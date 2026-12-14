@@ -101,7 +101,7 @@ crossexam status <id>        # then read .crossexam/runs/<id>/findings.json
 
 `hunt` splits the target into slices of at most `hunt.sliceFiles` files (default 10) or `hunt.sliceBytes` bytes (default 120 000), in path order. Pass your own `--slices slices.json` (`[{"name": "billing", "paths": ["src/billing"]}]`) to choose them. A fresh read-only hunter takes each slice, alternating Claude and Codex. A hunter cannot write files, so it returns its findings in its final message. Each finding is a claim, the file and lines, the mechanism in the code and a witness: the source of a failing test, or exact browser steps. A finding with no witness is rejected without spending a skeptic on it.
 
-Each remaining finding goes to a fresh skeptic from the other model family, whose job is to disprove it. Only findings the skeptic confirms survive. `findings.json` lists the surviving and rejected findings, each with the skeptic's reason. Hunt never runs a witness; running it is the next step.
+Each remaining finding goes to a fresh skeptic from the other model family, whose job is to disprove it. Only findings the skeptic confirms survive. If you route one command line to the other, the same family ends up on both sides; such findings are marked `sameFamily` and counted in the summary. `findings.json` lists the surviving and rejected findings, each with the skeptic's reason. Hunt never runs a witness; running it is the next step.
 
 The control file proves the hunt can find something and can refuse something:
 

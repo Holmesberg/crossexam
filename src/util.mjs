@@ -125,12 +125,6 @@ export function parseJsonLoose(text) {
   return undefined;
 }
 
-export function missingRequired(schema, value) {
-  if (!schema || schema.type !== 'object') return [];
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return ['(not an object)'];
-  return (schema.required ?? []).filter((key) => !(key in value));
-}
-
 // Checks the parts of JSON Schema that the workflows use, and says where an answer departs from them.
 export function schemaErrors(schema, value, at = 'the answer') {
   const kind = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;

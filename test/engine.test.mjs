@@ -9,7 +9,7 @@ import { gateHashes } from '../src/gates.mjs';
 import { renderReport } from '../src/report.mjs';
 import { acquire, createRun, runDir } from '../src/store.mjs';
 import { scrubEnv } from '../src/util.mjs';
-import plan from '../src/workflows/plan.mjs';
+import plan, { renderLoss } from '../src/workflows/plan.mjs';
 
 function workspace() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-'));
@@ -346,4 +346,37 @@ test('billed routes, GitHub tokens and nested-session markers are removed from a
     HOME: 'h',
   });
   assert.deepEqual(env, { PATH: 'p', HOME: 'h' });
+});
+
+test('an answer that is empty or wrong below the top level fails its step, and a kept one is run again', async () => {
+  const { state, brief } = workspace();
+  const { lanes, calls } = fakeLanes({ lossy: false });
+  const real = lanes.claude.run;
+  let mode = 'nested';
+  lanes.claude.run = async (step) => {
+    if (step.role === 'critic' && mode === 'nested') return (calls.push(step.id), { ok: true, json: { verdict: 'sound', findings: 'none' }, text: '{}' });
+    if (step.role === 'drafter' && mode === 'empty') return (calls.push(step.id), { ok: true, text: '  ' });
+    return real(step);
+  };
+  let run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
+  assert.equal(run.state, 'failed');
+  assert.match(run.error, /critique-by-claude.*findings must be array/);
+  mode = 'ok';
+  run = await execute({ state, run, workflow: plan, lanes });
+  assert.equal(run.state, 'awaiting_approval');
+  const kept = path.join(runDir(state, run.id), 'steps', 'loss-check', 'output.md');
+  fs.writeFileSync(kept, '{"complete": "none", "losses": "none"}');
+  const before = calls.length;
+  run = await execute({ state, run, workflow: plan, lanes });
+  assert.equal(run.state, 'awaiting_approval', run.error);
+  assert.deepEqual(calls.slice(before), ['loss-check']);
+  mode = 'empty';
+  const other = workspace();
+  const failed = await execute({ state: other.state, run: start(other.state, other.brief), workflow: plan, lanes });
+  assert.match(failed.error, /draft-claude.*answer is empty/);
+});
+
+test('a loss check that says incomplete but names nothing is not reported as nothing lost', () => {
+  assert.match(renderLoss({ complete: false, losses: [] }, 'codex', ['claude', 'codex']), /named no loss/);
+  assert.match(renderLoss({ complete: true, losses: [] }, 'codex', ['claude', 'codex']), /Nothing material was lost/);
 });

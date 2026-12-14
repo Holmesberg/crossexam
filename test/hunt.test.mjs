@@ -139,3 +139,28 @@ test('the shipped smoke example passes its own control', async () => {
   // The fake skeptic confirms anything unmarked, so only the false finding may fail the control here.
   assert.match(done.error, /Hunt control failed: accepted planted false finding\(s\) F1\./);
 });
+
+test('a finding from a slice a host answered for Claude still goes to a Codex skeptic', async () => {
+  const w = workspace({ laneOverrides: { claude: 'host' } }, { defects: [], falseFindings: [] });
+  let run = await withEnv({ FAKE_HUNT: JSON.stringify(rules) }, () => go(w, w.run, { hunt: { sliceFiles: 1 } }));
+  assert.equal(run.state, 'waiting_host');
+  for (const [id, step] of Object.entries(run.steps).filter(([, item]) => item.status === 'waiting_host')) {
+    fs.writeFileSync(path.join(runDir(w.state, run.id), 'steps', id, 'output.md'), JSON.stringify({ findings: id === 'hunt-s01' ? [real] : [] }));
+    run.steps[id] = { ...step, status: 'submitted' };
+  }
+  run = await withEnv({ FAKE_HUNT: JSON.stringify(rules) }, () => go(w, run, { hunt: { sliceFiles: 1 } }));
+  assert.equal(run.state, 'done', run.error);
+  assert.equal(run.steps['hunt-s01'].lane, 'host');
+  assert.equal(run.steps['skeptic-s01-1'].wanted, 'codex');
+  assert.equal(run.steps['skeptic-s01-1'].lane, 'codex');
+  assert.equal(findings(w).sameFamily, 0);
+});
+
+test('routing one command line to the other marks every finding as judged by the same family', async () => {
+  const w = workspace({ laneOverrides: { claude: 'codex' } });
+  const run = await withEnv({ FAKE_HUNT: JSON.stringify(rules) }, () => go(w));
+  assert.equal(run.state, 'done', run.error);
+  const all = [...findings(w).surviving, ...findings(w).rejected].filter((finding) => finding.skeptic);
+  assert.ok(all.length && all.every((finding) => finding.sameFamily));
+  assert.equal(run.output.sameFamily, all.length);
+});
