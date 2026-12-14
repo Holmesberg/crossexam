@@ -177,3 +177,18 @@ test('redaction keeps pace with megabytes of unbroken text, and reaches JSON nes
   assert.ok(!redactLog(nested).includes('hunter2'));
   assert.equal(redactLog('see https://user:hunter2@example.test/x and mail a.b@example.test'), 'see https://user:[redacted]@example.test/x and mail [redacted email]');
 });
+
+test('a model or effort that is not a plain name never reaches a command line', () => {
+  for (const bad of ['--dangerously-skip-permissions', 'x" sandbox_mode="danger-full-access', 'a b', '']) {
+    if (bad) assert.throws(() => claudeArgs({ sandbox: 'read-only', config: { model: bad } }), /plain name/);
+    if (bad) assert.throws(() => codexArgs({ sandbox: 'read-only', cwd: '.', lastMessageFile: 'x', config: { effort: bad } }), /plain name/);
+  }
+  assert.ok(claudeArgs({ sandbox: 'read-only', config: { model: 'claude-opus-5-5[1m]', effort: 'high' } }).includes('claude-opus-5-5[1m]'));
+});
+
+test('claude gets no blanket permission to read, so it stays in the working folder unless the owner says otherwise', () => {
+  assert.ok(!claudeArgs({ sandbox: 'read-only' }).includes('--allowedTools'));
+  const args = claudeArgs({ sandbox: 'read-only', addDirs: ['/more'], config: { allowedTools: ['Read'] } });
+  assert.deepEqual(args.slice(args.indexOf('--allowedTools'), args.indexOf('--allowedTools') + 2), ['--allowedTools', 'Read']);
+  assert.equal(args[args.indexOf('--add-dir') + 1], '/more');
+});

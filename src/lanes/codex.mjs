@@ -2,15 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { redact, redactLog } from '../redact.mjs';
-import { findBin, ownArgs, parseJsonLoose, runProcess, scrubEnv, writeJson, writeText } from '../util.mjs';
+import { findBin, ownArgs, plainName, parseJsonLoose, runProcess, scrubEnv, writeJson, writeText } from '../util.mjs';
 
 const SANDBOXES = new Set(['read-only', 'workspace-write']);
 
 export function codexArgs({ schemaFile, sandbox, cwd, addDirs = [], config = {}, lastMessageFile }) {
   if (!SANDBOXES.has(sandbox)) throw new Error(`The codex lane refuses sandbox "${sandbox}".`);
   const args = [...ownArgs(config), 'exec', '--json', '--color', 'never', '-s', sandbox, '-C', cwd, '-o', lastMessageFile];
-  if (config.model) args.push('-m', config.model);
-  if (config.effort) args.push('-c', `model_reasoning_effort="${config.effort}"`);
+  if (config.model) args.push('-m', plainName('lanes.codex.model', config.model));
+  if (config.effort) args.push('-c', `model_reasoning_effort="${plainName('lanes.codex.effort', config.effort)}"`);
   if (sandbox === 'workspace-write') for (const directory of addDirs) args.push('--add-dir', directory);
   if (schemaFile) args.push('--output-schema', schemaFile);
   args.push('-');

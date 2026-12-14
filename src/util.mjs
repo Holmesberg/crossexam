@@ -66,6 +66,12 @@ export function ownArgs(config = {}) {
   return args;
 }
 
+// Models and effort levels come from profiles, which a repository can supply, and end up on a command line.
+export function plainName(name, value) {
+  if (value !== undefined && !/^[A-Za-z0-9][\w.:[\]-]{0,99}$/.test(String(value))) throw new Error(`${name} must be a plain name, not ${JSON.stringify(value)}.`);
+  return value;
+}
+
 export function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }

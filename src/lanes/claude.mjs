@@ -1,19 +1,19 @@
 import os from 'node:os';
 import path from 'node:path';
 import { redact, redactLog } from '../redact.mjs';
-import { findBin, ownArgs, parseJsonLoose, runProcess, scrubEnv, writeText } from '../util.mjs';
+import { findBin, ownArgs, parseJsonLoose, plainName, runProcess, scrubEnv, writeText } from '../util.mjs';
 
-const READ_TOOLS = ['Read', 'Grep', 'Glob'];
 const WRITE_TOOLS = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch'];
 
 export function claudeArgs({ schema, sandbox, addDirs = [], config = {} }) {
   if (sandbox !== 'read-only') throw new Error('The claude lane runs read-only steps only in this version.');
   // Only the owner's own settings load: a target repository's settings can hold hooks, which run commands.
   const args = [...ownArgs(config), '-p', '--output-format', 'json', '--strict-mcp-config', '--setting-sources', 'user'];
-  args.push('--allowedTools', ...(config.allowedTools ?? READ_TOOLS));
+  // Without a blanket allowance Claude reads only the working folder and the folders added to it, and is refused elsewhere.
+  if (config.allowedTools) args.push('--allowedTools', ...config.allowedTools);
   args.push('--disallowedTools', ...WRITE_TOOLS);
-  if (config.model) args.push('--model', config.model);
-  if (config.effort) args.push('--effort', config.effort);
+  if (config.model) args.push('--model', plainName('lanes.claude.model', config.model));
+  if (config.effort) args.push('--effort', plainName('lanes.claude.effort', config.effort));
   for (const directory of addDirs) args.push('--add-dir', directory);
   if (schema) args.push('--json-schema', JSON.stringify(schema));
   return args;

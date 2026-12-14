@@ -219,3 +219,19 @@ test('nothing changes a run while another process holds it', () => {
   }
   assert.equal(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'), before);
 });
+
+test('a source or hunt target that agents could not read is refused before anything starts', () => {
+  const { dir, run } = setup(true);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-outside-'));
+  fs.writeFileSync(path.join(outside, 'notes.md'), 'notes');
+  const refused = run('run', 'plan', '--brief', 'brief.md', '--source', path.join(outside, 'notes.md'));
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /outside the working folder.*--add-dir/);
+  assert.ok(!fs.existsSync(path.join(dir, '.crossexam')));
+  assert.equal(run('run', 'plan', '--brief', 'brief.md', '--source', path.join(outside, 'notes.md'), '--add-dir', outside).code, 3);
+  assert.match(run('run', 'hunt', '--target', outside).out, /outside the working folder/);
+  fs.mkdirSync(path.join(outside, 'src'));
+  fs.writeFileSync(path.join(outside, 'src', 'a.js'), 'export default 1;');
+  const hunted = run('run', 'hunt', '--cwd', outside, '--target', 'src');
+  assert.match(hunted.out, /: done\./, hunted.out);
+});

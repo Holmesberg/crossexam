@@ -186,6 +186,7 @@ switch (command) {
     const { file, profile } = profileFor(options.profile);
     if (options.synthesizer && !['claude', 'codex'].includes(options.synthesizer)) fail('--synthesizer is claude or codex.');
     if (name === 'verify' || name === 'preserve') {
+      if (!options.profile) fail(`${name} takes its Docker images and protected resources from the profile, so name it yourself: --profile <file>.`);
       if (name === 'verify' && (!options.repo || !options.candidate || !options.journey)) fail('Verify needs --repo, --candidate and --journey.');
       if (name === 'preserve' && (!options.repo || !options.baseline || !options.candidate || !options.pack || !file || !options.state)) {
         fail('Preserve needs --repo, --baseline, --candidate, --pack, --profile and --state.');
@@ -204,7 +205,7 @@ switch (command) {
           repo: path.resolve(options.repo), baseline: options.baseline, candidate: options.candidate, pack: options.pack,
         }),
         ...(name === 'hunt' && {
-          targets: (options.target ?? []).map((target) => path.resolve(target)),
+          targets: (options.target ?? []).map((target) => path.resolve(options.cwd ?? '.', target)),
           slicesFile: options.slices && path.resolve(options.slices),
           controlFile: options.control && path.resolve(options.control),
         }),
@@ -216,6 +217,11 @@ switch (command) {
       synthesizer: options.synthesizer,
       profileFile: file,
     };
+    // Claude reads only the working folder and added folders, so anything else it is told to read must be refused here, not skipped in silence.
+    const reach = [spec.cwd, ...spec.addDirs].map(resolvedPath);
+    for (const file of [...spec.inputs.sources, ...(spec.inputs.targets ?? [])]) {
+      if (!reach.some((folder) => inside(folder, resolvedPath(file)))) fail(`${file} is outside the working folder, where agents can't be relied on to read it. Add its folder with --add-dir, or set --cwd.`);
+    }
     const run = createRun(state, { workflow: name, spec });
     console.log(`Started run ${run.id}.`);
     await go(run, profile);

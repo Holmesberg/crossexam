@@ -256,7 +256,8 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         save();
         writeText(path.join(stepDir(id), 'prompt.md'), prompt);
         log({ type: 'step-start', id, lane, role });
-        const result = await lanes[lane].run({
+        // A lane that throws, on a setting it refuses for example, fails its step like any other error.
+        const result = await Promise.resolve().then(() => lanes[lane].run({
           id,
           role,
           prompt,
@@ -267,7 +268,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
           config,
           stepDir: stepDir(id),
           timeoutMs: budget.agentMinutes * 60000,
-        });
+        })).catch((error) => ({ ok: false, error: String(error?.message ?? error) }));
         if (result.error) result.error = redact(result.error);
         if (result.ok && schema) {
           const missing = missingRequired(schema, result.json);
