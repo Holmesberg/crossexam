@@ -60,7 +60,7 @@ export function claudeLane() {
     },
     async run({ prompt, schema, sandbox, cwd, addDirs, config, stepDir, timeoutMs }) {
       const args = claudeArgs({ schema, sandbox, addDirs, config });
-      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(process.env, config.passEnv), input: prompt, timeoutMs });
+      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(process.env, config.passEnv), input: prompt, timeoutMs, note: path.join(stepDir, 'agent.json') });
       writeText(path.join(stepDir, 'stdout.txt'), redactLog(result.stdout));
       writeText(path.join(stepDir, 'stderr.txt'), redact(result.stderr));
       const meta = { exitCode: result.code, timedOut: result.timedOut, durationMs: result.durationMs };

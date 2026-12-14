@@ -390,3 +390,23 @@ test('a run whose process died is reported as interrupted, not running', async (
   assert.match(renderReport({ ...run, state: 'running' }, runDir(state, run.id)), /State \*\*running\*\*/);
   release();
 });
+
+test('an agent left running by a killed run is stopped before the run continues', { skip: process.platform === 'win32' && 'on Windows a child dies with its parent' }, async () => {
+  const { state, brief } = workspace();
+  const { lanes } = fakeLanes({ lossy: false });
+  const run = start(state, brief);
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' });
+  const closed = new Promise((resolve) => child.on('close', (code, signal) => resolve(signal)));
+  const stranger = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], { stdio: 'ignore' });
+  const steps = path.join(runDir(state, run.id), 'steps');
+  for (const [id, note] of [['draft-claude', { pid: child.pid, bin: process.execPath }], ['draft-codex', { pid: stranger.pid, bin: '/usr/bin/some-other-program' }]]) {
+    fs.mkdirSync(path.join(steps, id), { recursive: true });
+    fs.writeFileSync(path.join(steps, id, 'agent.json'), JSON.stringify(note));
+  }
+  await execute({ state, run, workflow: plan, lanes });
+  assert.equal(await closed, 'SIGKILL');
+  assert.equal(stranger.exitCode, null, 'a process that only shares the id is left alone');
+  stranger.kill();
+  assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'events.ndjson'), 'utf8'), /left-agent-stopped/);
+  assert.ok(!fs.existsSync(path.join(steps, 'draft-codex', 'agent.json')));
+});

@@ -5,7 +5,7 @@ import { addUsage, isUsageLimit, poolBlock, poolName, poolState } from './pools.
 import { redact } from './redact.mjs';
 import { acquire, appendEvent, runDir, saveRun } from './store.mjs';
 import { writeReport } from './report.mjs';
-import { iso, parseJsonLoose, schemaErrors, sha256, stable, writeJson, writeText } from './util.mjs';
+import { iso, parseJsonLoose, schemaErrors, sha256, stable, stopLeftAgents, writeJson, writeText } from './util.mjs';
 
 export class Pause extends Error {
   constructor(state, detail = {}) {
@@ -29,6 +29,7 @@ export async function execute({ state, run, workflow, lanes, profile = {}, relea
   for (const pool of Object.values(run.pools ?? {})) delete pool.limit; // resuming means the owner expects the limit to be over
   saveRun(state, run);
   appendEvent(state, run.id, { type: 'execute', budget });
+  for (const left of stopLeftAgents(path.join(runDir(state, run.id), 'steps'))) appendEvent(state, run.id, { type: 'left-agent-stopped', ...left });
   const context = createContext({ state, run, lanes, profile, budget, startedAt });
   try {
     run.output = await workflow.run(context, run.spec.inputs ?? {});

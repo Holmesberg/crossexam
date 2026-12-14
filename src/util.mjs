@@ -183,7 +183,53 @@ export function killTree(pid) {
   }
 }
 
-export function runProcess({ bin, args = [], cwd, env, input, timeoutMs = 0, maxBytes = 16 * 1024 * 1024 }) {
+// Children get their own process group outside Windows, so a signal to crossexam would pass them by. Stop them with it.
+const running = new Set();
+let watching = false;
+function watchSignals() {
+  if (watching) return;
+  watching = true;
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+    process.once(signal, () => {
+      for (const pid of running) killTree(pid);
+      process.exit(code);
+    });
+  }
+}
+
+function isProgram(pid, bin) {
+  try {
+    if (process.platform === 'linux') return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')[0] === bin;
+    const found = spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8', timeout: 5000 });
+    return found.status === 0 && found.stdout.trim().startsWith(bin);
+  } catch {
+    return false;
+  }
+}
+
+// A crossexam that was killed outright could not stop its agents. Each agent leaves a note while it runs;
+// the next run stops any that are still alive, so that a step is not answered and paid for twice at once.
+export function stopLeftAgents(stepsDir) {
+  const stopped = [];
+  let names = [];
+  try {
+    names = fs.readdirSync(stepsDir);
+  } catch {}
+  for (const name of names) {
+    const file = path.join(stepsDir, name, 'agent.json');
+    const note = readJson(file, null);
+    if (!note) continue;
+    // On Windows a child dies with its parent, and a process id proves nothing about what runs under it now.
+    if (process.platform !== 'win32' && Number.isInteger(note.pid) && isProgram(note.pid, note.bin)) {
+      killTree(note.pid);
+      stopped.push({ step: name, pid: note.pid });
+    }
+    fs.rmSync(file, { force: true });
+  }
+  return stopped;
+}
+
+export function runProcess({ bin, args = [], cwd, env, input, timeoutMs = 0, maxBytes = 16 * 1024 * 1024, note }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const out = [];
@@ -198,6 +244,8 @@ export function runProcess({ bin, args = [], cwd, env, input, timeoutMs = 0, max
     const finish = (code, signal, error) => {
       if (settled) return;
       settled = true;
+      running.delete(child?.pid);
+      if (note) fs.rmSync(note, { force: true });
       if (timer) clearTimeout(timer);
       resolve({
         code,
@@ -221,6 +269,11 @@ export function runProcess({ bin, args = [], cwd, env, input, timeoutMs = 0, max
     } catch (error) {
       finish(null, null, error.message);
       return;
+    }
+    if (child.pid) {
+      running.add(child.pid);
+      watchSignals();
+      if (note) writeJson(note, { pid: child.pid, bin, since: iso() });
     }
     child.stdout.on('data', (chunk) => {
       if (outBytes < maxBytes) {

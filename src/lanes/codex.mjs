@@ -79,7 +79,7 @@ export function codexLane() {
       fs.rmSync(lastMessageFile, { force: true });
       const schemaFile = schema ? writeJson(path.join(stepDir, 'schema.json'), schema) : undefined;
       const args = codexArgs({ schemaFile, sandbox, cwd, addDirs, config, lastMessageFile });
-      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(process.env, config.passEnv), input: prompt, timeoutMs });
+      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(process.env, config.passEnv), input: prompt, timeoutMs, note: path.join(stepDir, 'agent.json') });
       writeText(path.join(stepDir, 'stdout.txt'), redactLog(result.stdout));
       writeText(path.join(stepDir, 'stderr.txt'), redact(result.stderr));
       const lastMessage = fs.existsSync(lastMessageFile) ? fs.readFileSync(lastMessageFile, 'utf8').trim() : '';

@@ -290,7 +290,7 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
     assert.deepEqual(volumesAfter.filter((name) => !volumesBefore.includes(name)), []);
   });
 
-  await t.test('preserve compares frozen tests at /app on isolated, read-only containers and cleans up', async () => {
+  await t.test('preserve compares frozen tests at /app on isolated, read-only containers, catches a regression and a killed test process, and cleans up', async () => {
     const file = path.join(repo, 'lib.ts');
     fs.appendFileSync(file, '\nexport const value = 42;\n');
     fs.writeFileSync(path.join(repo, 'seed.mjs'), `
@@ -362,5 +362,17 @@ test('verify against a real Docker daemon', { timeout: 900000 }, async (t) => {
       assert.equal(volumes.code, 0, volumes.stderr);
       assert.deepEqual(lines(volumes.stdout).filter((name) => !volumesBefore.includes(name)), []);
     }
+    // A test process that is killed after every test passed is not a pass.
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('value = 43', 'value = 42') + "\nprocess.on('exit', () => process.kill(process.pid, 'SIGKILL'));\n");
+    await git('commit', '-qam', 'die after passing');
+    const run = createRun(state, { workflow: 'preserve', spec: { profileFile: settingsFile, inputs: { repo, baseline, candidate: await git('rev-parse', 'HEAD'), pack: 'pack.json' } } });
+    const stop = track(state, run.id, '000001');
+    const result = await execute({ state, run, workflow: preserve, lanes: lane, profile: settings });
+    await stop();
+    assert.equal(result.state, 'awaiting_approval', result.error);
+    const report = readJson(path.join(runDir(state, run.id), 'preservation.json'));
+    assert.equal(report.verdict, 'review');
+    assert.ok(report.failures.some((row) => row.side === 'candidate') || report.unexplainedExits.length > 0);
+    console.log(`# killed after passing: ${JSON.stringify(report.counts)}, unexplained exits ${JSON.stringify(report.unexplainedExits)}, first failure ${JSON.stringify(report.failures[0]?.error ?? null)}`);
   });
 });

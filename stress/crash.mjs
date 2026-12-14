@@ -30,16 +30,17 @@ const stack = (text) => /\n\s+at .+:\d+:\d+/.test(text);
   child.kill('SIGKILL'); await sleep(150);
   const locked = fs.existsSync(path.join(w.dir, '.crossexam', 'runs', id, 'active.json'));
   const status = w.cli('status', id).out.match(/State \*\*(\w+)/)?.[1];
-  const resumed = w.start('resume', id); await sleep(700);
-  const during = w.marks().filter((line) => line.startsWith('start')).length;
+  const resumed = w.start('resume', id);
   const result = await resumed;
   const ended = w.marks().filter((line) => line.startsWith('end')).map((line) => line.split(' ')[1]);
   const orphans = before.filter((pid) => ended.includes(pid)).length;
   const starts = w.marks().filter((line) => line.startsWith('start')).length;
   const final = JSON.parse(fs.readFileSync(w.runFile(id), 'utf8'));
-  console.log(`D1 parent killed with ${before.length} agents running: lock file left=${locked}, status shows "${status}", ${orphans} of them kept running to the end (orphans), resume started agents while they still ran=${during > before.length}, resume ended ${result.code} (${final.state}); agent processes in all ${starts} for ${Object.keys(final.steps).length} steps, counted ${final.usage.agentsStarted}`);
+  console.log(`D1 parent killed with ${before.length} agents running: lock file left=${locked}, status shows "${status}", ${orphans} of them kept running to the end (orphans), resume ended ${result.code} (${final.state}); agent processes in all ${starts} for ${Object.keys(final.steps).length} steps, counted ${final.usage.agentsStarted}`);
   if (result.code !== 3) flag('D1-resume', `resume after a kill ended ${result.code}: ${result.out.slice(0, 200)}`);
-  if (orphans) console.log('   known gap: agents outlive a killed parent here, and resume pays for the same steps again');
+  const stoppedByResume = fs.readFileSync(path.join(w.dir, '.crossexam', 'runs', id, 'events.ndjson'), 'utf8').split('\n').filter((line) => line.includes('left-agent-stopped')).length;
+  console.log(`   agents alive after the kill and stopped by resume: ${stoppedByResume}; survivors that ran to the end: ${orphans}`);
+  if (orphans) flag('D1-orphans', 'agents of a killed run kept running beside the resumed ones');
   if (status === 'running') console.log('   note: status still says "running" for a run whose process is dead');
 }
 // D3: twelve commands at once on a run that waits for approval.

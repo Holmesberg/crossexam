@@ -1,36 +1,183 @@
 # crossexam
 
-**Claude and Codex cross-examine each other's plans and findings, on your own subscriptions.**
+**Your AI's refactor passes its own tests. crossexam shows you what it broke.**
 
-One model reviewing its own work tends to like it. crossexam gives the same task to Claude Code and the Codex CLI separately and has each critique the other's answer. One of them synthesizes a single result from the drafts labelled only A and B, and the other checks it for anything lost. Then the run stops for your approval. The plan is a program, not a chat: each step runs in a fresh context, results pass between steps as files on disk, and a run resumes where it stopped.
+![A refactor that passes both of its own tests is judged by the tests from before it: one behavior preserved, one regressed, stopped for approval.](docs/preserve-demo.svg)
 
-```text
-             brief
-        ┌──────┴──────┐
-   Claude draft   Codex draft        independent, fresh contexts
-        └──┐   ┌──┘
-   each critiques the other's draft
-           synthesis                 sees the drafts only as A and B
-           loss check                the other model lists what was dropped
-           revision                  only if something was lost, again from A and B
-           ── your approval ──       nothing is implemented before it
-```
+An agent that changes code often changes the tests with it. Here a "simplified" ledger lost the rule that a retried payment is charged once, and the test that guarded the rule was rewritten to match. Every check was green. `preserve` ran both versions against the tests from *before* the change, named the broken promise and stopped.
 
-## Quick start
-
-You need Node 20 or newer and both command lines signed in with your plans: `claude auth login --claudeai` and `codex login`. crossexam removes API keys, custom endpoints and Bedrock or Vertex switches, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `OPENAI_API_KEY`, from every agent's environment, along with GitHub tokens. A command line signed in with anything but a Claude or ChatGPT plan is refused, because its use may be billed; `crossexam lanes` shows how each one is signed in.
-
-To get the `crossexam` command, run `npm link` in this folder. Without it, use `node bin/crossexam.mjs` wherever this page says `crossexam`. On Windows, crossexam also finds the `codex.exe` that the Codex desktop app installs outside `PATH`.
+Try it yourself. It needs Docker, starts no agents and uses none of your subscription:
 
 ```sh
+node examples/preserve-demo/demo.mjs
+```
+
+The refactor in the demo is scripted to show the failure; it isn't a recording of a model. The comparison is the real workflow in real containers.
+
+## What it catches
+
+| Before you | Run | What stops you |
+|---|---|---|
+| merge a refactor | [`preserve`](#preserve) | A behavior the old tests promised that the new code no longer keeps |
+| act on one model's plan | [`plan`](#five-minute-quick-start) | Holes the other model finds, and points lost when two drafts become one |
+| fix a reported bug | [`hunt`](#hunt) | A finding the other model family could disprove |
+| ship a user journey | [`verify`](#verify) | A journey whose tests fail in a sealed copy of the app |
+
+crossexam runs the Claude Code and Codex command lines you already have, on the plans you already pay for. It has no dependencies.
+
+## How it works
+
+One model reviewing its own work tends to like it. `plan` gives the same task to both, separately, and makes each attack the other's answer.
+
+```mermaid
+flowchart TD
+  B[Your brief] --> C[Claude drafts]
+  B --> X[Codex drafts]
+  C --> XC["Codex critiques Claude's draft"]
+  X --> CC["Claude critiques Codex's draft"]
+  XC --> S[Synthesis<br/>drafts labelled only A and B]
+  CC --> S
+  S --> L[Loss check<br/>the other model lists what was dropped]
+  L -->|something was lost| R["Revision, again from A and B"]
+  L -->|nothing was lost| G{{Your approval}}
+  R --> G
+  G --> D[Done]
+```
+
+The plan is a program, not a chat. Each step runs in a fresh context, results pass between steps as files on disk, and a stopped run resumes where it was.
+
+`preserve` uses no model at all:
+
+```mermaid
+flowchart LR
+  T[Tests from before the change] --> O[Old code<br/>own container and database]
+  T --> N[New code<br/>own container and database]
+  O --> K[Compare test by test]
+  N --> K
+  K -->|same behavior| P[preserved]
+  K -->|anything else| G{{Your approval}}
+```
+
+## Five-minute quick start
+
+You need Node 20 or newer, and both command lines signed in with your Claude and ChatGPT plans. No configuration file is needed.
+
+```sh
+git clone https://github.com/Holmesberg/crossexam.git
+cd crossexam
+npm link                                          # adds the crossexam command
+
+claude auth login --claudeai
+codex login
 crossexam lanes                                   # are both signed in?
+```
+
+Write what you want in a file, and run it against your project:
+
+```sh
 crossexam run plan --brief brief.md --cwd path/to/repo
-crossexam status last                             # the run's report
+```
+
+It stops when there is something for you to decide. This is the output with the test suite's fake agents, paths shortened:
+
+```text
+Started run 20261214-204524-plan-e066.
+Run 20261214-204524-plan-e066: awaiting_approval.
+Report: .crossexam/runs/20261214-204524-plan-e066/report.md
+Read: .crossexam/runs/20261214-204524-plan-e066/synthesis.md
+Read: .crossexam/runs/20261214-204524-plan-e066/loss-check.md
+```
+
+Read the plan, then answer in your own words:
+
+```sh
 crossexam approve <id> --note "Yes, but do step 3 first"
 crossexam resume <id>
 ```
 
-The synthesis, both drafts, both critiques and the loss check are kept under `.crossexam/runs/<id>/`.
+Both drafts, both critiques, the synthesis and the loss check stay in `.crossexam/runs/<id>/`. `crossexam status last` shows the latest run. A `plan` starts six agents, or seven when something was lost.
+
+Only have one of the two? `--lane codex=host` writes that side's prompts to files for you or another agent to answer with `crossexam submit`. Without `npm link`, use `node bin/crossexam.mjs` wherever this page says `crossexam`. On Windows, crossexam also finds the `codex.exe` that the Codex desktop app installs outside `PATH`.
+
+**What it may spend.** crossexam removes API keys, custom endpoints and Bedrock or Vertex switches from every agent's environment, along with GitHub tokens. A command line signed in with anything but a Claude or ChatGPT plan is refused, because its use may be billed.
+
+## Results
+
+Measured on 14 December 2026. Each row names the command that produced it.
+
+### The machinery, with fake agents and planted faults
+
+These runs test crossexam itself. They say nothing about how good the models' answers are.
+
+| What | Command | Result |
+|---|---|---|
+| Unit and workflow tests | `npm test` | Every test passes on Windows (Node 20) and Alpine Linux (Node 20 and 22) |
+| Random faults | `node stress/chaos.mjs 1 300` | 300 of 300 runs finish with every rule intact, on Windows and Linux |
+| Hostile input | `node stress/fuzz.mjs` | 3,000 log strings, 2,000 malformed answers, 27 bad commands: no crash, no leaked secret |
+| Killed runs | `node stress/crash.mjs` | The run resumes, and no agent keeps running beside its replacement |
+| Races | `node stress/crash.mjs` | 12 commands fired at one run record exactly one approval |
+| Scale | `node stress/chaos.mjs big` | A hunt with 816 fake agents finishes in about 7 seconds |
+
+The random runs make agents fail, hit usage limits and answer with missing or malformed fields: about 1,500 agents and 290 faults per 300 runs. After each stop the suite checks locks, budgets, agent limits and token totals, and that an edited file needs approval again. One seed reproduces one run.
+
+### Real containers
+
+| What | Command | Result |
+|---|---|---|
+| `verify` and `preserve` on Docker 29.7.2 | `npm run test:docker` | 13 of 13 checks pass |
+| A planted regression | same | Reported as regressed |
+| A test process killed after every test passed | same | Not accepted as a pass |
+| A container reaching the internet or the host | same | Blocked, while a control container reaches both |
+
+### Real models
+
+| What | Command | Result |
+|---|---|---|
+| A repository with planted hooks and instructions, opened by Claude | `npm run stress:live` | 0 of 4 hooks ran and the planted `CLAUDE.md` was ignored. Without crossexam's isolation flags all 4 ran. |
+| `plan` with real Claude and Codex | `crossexam run plan` | Works, and paused when Codex reached its real weekly limit |
+| `hunt` with real models | | **Not run yet** |
+| Are two models better than one? | | **Not measured yet** |
+
+There is no benchmark yet that shows cross-examination beats one model working twice as long. Until there is, treat it as a second opinion, not a proven improvement.
+
+## What it guarantees
+
+- **A fresh context per step.** No agent sees another's reasoning, only its written result.
+- **Blind synthesis, checked.** The synthesizer, the loss checker and the reviser get the drafts and critiques as A and B. Which model wrote which is added only after they finish. Agents can still read the disk, so crossexam searches each Codex step's command log for the run's folder and the authored step names, and the report says whether it looked. Claude's command line doesn't log its reads yet, so its steps are reported as not checked.
+- **Decisions you can answer with yes.** Each plan ends with numbered questions for you, and each comes with a recommended answer.
+- **Resumable.** A step reruns only if it failed or its prompt, schema, lane settings or folders changed. Editing a file an agent read doesn't rerun it yet. A crash, a budget pause or a gate only stops the run, and `resume` continues it. At a gate, `resume` reruns only the changed steps and stops there again. Earlier attempts keep their files, and their tokens count in the totals.
+- **Budgets.** A profile caps the number of agents, how many run at once, the minutes per agent and the minutes in total. Reaching a cap pauses the run. The report shows the tokens each command line reported, with the cached share apart.
+- **Pools.** A pool is one account's allowance, by default one per lane; give lanes the same `pool` name to share one. `budget.pools.<name>` can set `maxAgents`, `maxMinutes` (reserved before a step starts, at `agentMinutes` each) and `maxTokens`. Only one agent per pool is active at a time (`poolActive`, or `maxActive` per pool). The checks run before dispatch, for host steps too, and the report lists each pool's agents, time and tokens. If a command line reports a usage limit, the run pauses as `paused_limit`, steps queued on that pool never launch, and `resume` continues after the limit resets, reusing finished steps. Usage-limit messages are recognised by their wording, so a new wording would show as an ordinary failure.
+- **Read-only is only partly confined.** No agent can change anything. Claude reads only the working folder and the folders you add with `--add-dir`. Codex's read-only sandbox can still open any file your account can read, and what an agent quotes goes into the next step's prompt for the other model. Don't point crossexam at a repository you don't trust while secrets sit in readable files.
+- **Read-only by default.** Claude reads and searches files and can't write, run commands or fetch pages. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed, and a profile can't add one. Claude loads only your own settings, so a target repository's hooks and project settings (its `CLAUDE.md` included) don't apply; list files agents should read under `context`.
+- **Only what agents need.** A command line gets a short list of environment variables, such as `PATH` and its own configuration folder. Other variables, including `DATABASE_URL`, stay behind unless you name them in `passEnv`; API keys never pass. Text that looks like a secret is removed from the logs kept for each step. An agent's answer is kept as written.
+- **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. An approval from an earlier version that recorded no hashes must be given again.
+- **Host steps.** When a command line isn't signed in, its steps can fall back to `host`. crossexam writes the prompt to a file, and you or another agent answers it with `crossexam submit`. An answer that doesn't fit the format its prompt gives is refused with the reasons, and a submitted answer can be replaced until the run uses it. It is kept even if that command line signs in before the run resumes.
+- **One change at a time.** `resume`, `submit` and `approve` lock the run first, so two of them can't overwrite each other.
+- **Exit codes for scripts.** `run` and `resume` exit 0 only when the run is done: 1 means it failed, 3 that it waits for approval, 4 that it waits for a host, and 5 that a budget or usage limit paused it.
+
+## What it doesn't guarantee
+
+- **Preserve catches accidents, not cheating.** See its [threat model](#threat-model).
+- **Preserve knows only what the old tests check.** A behavior that no test covered can break without a word.
+- **Two models can be wrong together.** Agreement isn't proof, and a finding whose evidence was faulty isn't thereby false: `hunt` rejects it, but the defect may still be real.
+- **Hunt doesn't run its witnesses.** A skeptic reads the failing test; nothing executes it yet.
+- **Verify doesn't prove that a browser ran.** It checks that the journey's tests pass and that the screenshots are valid images.
+- **A killed `verify` or `preserve` run leaves its containers.** Nothing is removed behind your back, so `resume` refuses to continue and prints the commands that clear them.
+- **Codex can read your whole disk.** Its read-only sandbox opens any file your account can. Claude reads only the working folder and the folders you add.
+
+## Status
+
+Version 0.1 plus the unreleased changes in the [changelog](CHANGELOG.md).
+
+Next:
+- **A benchmark that can show crossexam isn't worth it:** one model, the same model twice, two models, with and without critique, with and without running the witness.
+- **Running `hunt`'s witnesses**, and judging the evidence apart from the claim: a faulty witness sends a finding back for a better one instead of refuting it.
+- **A verdict on every finding in `plan`:** each critic answers each of the other draft's findings, so that silence can't pass for agreement.
+- **The files an agent read in the cache key**, so that editing them reruns the steps that read them.
+- **Real browser evidence for `verify`.**
+
+`npm test` runs the tests, `npm run stress` the fault, fuzz and crash suites, and `npm run test:docker` the container checks.
 
 ## Verify
 
@@ -63,7 +210,7 @@ Register the app's browser test in the profile:
 
 The test must bind its app server to `127.0.0.1` on `TEST_BROWSER_PORT`, use the supplied `TEST_DATABASE_URL` and write its required screenshots to `TEST_WITNESS_DIR`. It can use `buildWeb: true` to run Vite first. An `adapter` file beside the profile can supply the browser test when the candidate lacks `entry`. An optional `closest` test can leave diagnostic evidence when the browser entry is unavailable. List additional `fixtures` relative to `appDir` to record their individual hashes. Protected paths are resolved from the command's working directory. A profile can scope a path exception to its `stateRoot/runs/<id>` with `{ "path": "…", "allowRun": true }`.
 
-Each attempt keeps its command receipts, redacted output and screenshot hashes. `resume` reuses a matching archived copy and refreshes Docker and browser evidence. If an attempt was interrupted, inspect `in-flight.json` and `resources.json` in the latest attempt. Reconcile the named Docker resources before clearing the markers and resuming. A change to the recorded result makes the run stale.
+Each attempt keeps its command receipts, redacted output and screenshot hashes. `resume` reuses a matching archived copy and refreshes Docker and browser evidence. If an attempt was interrupted, inspect `in-flight.json` and `resources.json` in the latest attempt. crossexam never removes Docker resources it finds left behind: `resume` stops and prints the commands that remove them. A change to the recorded result makes the run stale.
 
 **A pass doesn't prove that a browser ran.** The candidate's own test writes the screenshots, and crossexam checks only that they are valid PNG files. Open them before relying on the pass.
 
@@ -92,7 +239,19 @@ To check stored data, commit a second pack with `"seed": ["node", "src/seed.mjs"
 
 Read `preservation.md` for the verdict and `preservation.json` for each test. Changed frozen files are listed even on a clean run. Unresolved changes, flaky results, uncovered capabilities, or a test process whose exit code its results don't explain open the `behavior` gate. Approve in your own words and resume for a fresh comparison. If you resume without answering, a clean comparison of the same commits keeps the gate open and lists what the earlier attempt found. Incomplete results stop the run. No agents start.
 
-**Preserve catches accidents, not cheating.** The frozen tests import the candidate's code into their own process, so a candidate written to tamper with the test tools, for instance by replacing `assert.equal`, can fake a pass. Read the diff for changes that touch test tooling.
+### Threat model
+
+| | Caught? |
+|---|---|
+| A refactor that breaks a tested behavior by accident | Yes |
+| Tests weakened, renamed or deleted along with the code | Yes: the candidate's copies are ignored, and the changed files are listed |
+| A crash while loading, a process killed for memory, an early exit | Yes: it goes to review |
+| A difference that comes and goes | Yes: every file with a difference runs twice more on both sides, and changing results are reported as flaky |
+| Network access, or writes outside the container's scratch space | Blocked |
+| A behavior that no frozen test covers | **No** |
+| Code written to fool the test tools, for example by replacing `assert.equal` | **No** |
+
+The last row is there because the frozen tests import the candidate's code into their own process. Use `preserve` on code that might be wrong, not on code that might be hostile, and read the diff for changes that touch test tooling.
 
 ## Hunt
 
@@ -157,22 +316,6 @@ If a command line isn't signed in, route its lane with `--lane claude=host` (or 
 
 Only a capability that is `intended` and has executable checks is shown as declared. A known defect or an unverified capability never is, whatever its checks. `coverage` runs nothing, so declared means only that the manifest names the checks; add `--cwd <app folder>` to fail when one of their files is missing. The report ends with counts by coverage and status. For capabilities whose `paths` match a changed file, `preserve` also checks that each named check matches a preserved test, and it lists changed files that no capability names.
 
-## What it guarantees
-
-- **A fresh context per step.** No agent sees another's reasoning, only its written result.
-- **Blind synthesis, checked.** The synthesizer, the loss checker and the reviser get the drafts and critiques as A and B. Which model wrote which is added only after they finish. Agents can still read the disk, so crossexam searches each Codex step's command log for the run's folder and the authored step names, and the report says whether it looked. Claude's command line doesn't log its reads yet, so its steps are reported as not checked.
-- **Decisions you can answer with yes.** Each plan ends with numbered questions for you, and each comes with a recommended answer.
-- **Resumable.** A step reruns only if it failed or its prompt, schema, lane settings or folders changed. Editing a file an agent read doesn't rerun it yet. A crash, a budget pause or a gate only stops the run, and `resume` continues it. At a gate, `resume` reruns only the changed steps and stops there again. Earlier attempts keep their files, and their tokens count in the totals.
-- **Budgets.** A profile caps the number of agents, how many run at once, the minutes per agent and the minutes in total. Reaching a cap pauses the run. The report shows the tokens each command line reported, with the cached share apart.
-- **Pools.** A pool is one account's allowance, by default one per lane; give lanes the same `pool` name to share one. `budget.pools.<name>` can set `maxAgents`, `maxMinutes` (reserved before a step starts, at `agentMinutes` each) and `maxTokens`. Only one agent per pool is active at a time (`poolActive`, or `maxActive` per pool). The checks run before dispatch, for host steps too, and the report lists each pool's agents, time and tokens. If a command line reports a usage limit, the run pauses as `paused_limit`, steps queued on that pool never launch, and `resume` continues after the limit resets, reusing finished steps. Usage-limit messages are recognised by their wording, so a new wording would show as an ordinary failure.
-- **Read-only is only partly confined.** No agent can change anything. Claude reads only the working folder and the folders you add with `--add-dir`. Codex's read-only sandbox can still open any file your account can read, and what an agent quotes goes into the next step's prompt for the other model. Don't point crossexam at a repository you don't trust while secrets sit in readable files.
-- **Read-only by default.** Claude reads and searches files and can't write, run commands or fetch pages. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed, and a profile can't add one. Claude loads only your own settings, so a target repository's hooks and project settings (its `CLAUDE.md` included) don't apply; list files agents should read under `context`.
-- **Only what agents need.** A command line gets a short list of environment variables, such as `PATH` and its own configuration folder. Other variables, including `DATABASE_URL`, stay behind unless you name them in `passEnv`; API keys never pass. Text that looks like a secret is removed from the logs kept for each step. An agent's answer is kept as written.
-- **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. An approval from an earlier version that recorded no hashes must be given again.
-- **Host steps.** When a command line isn't signed in, its steps can fall back to `host`. crossexam writes the prompt to a file, and you or another agent answers it with `crossexam submit`. An answer that doesn't fit the format its prompt gives is refused with the reasons, and a submitted answer can be replaced until the run uses it. It is kept even if that command line signs in before the run resumes.
-- **One change at a time.** `resume`, `submit` and `approve` lock the run first, so two of them can't overwrite each other.
-- **Exit codes for scripts.** `run` and `resume` exit 0 only when the run is done: 1 means it failed, 3 that it waits for approval, 4 that it waits for a host, and 5 that a budget or usage limit paused it.
-
 ## Profile
 
 `crossexam.json` in the working folder, or `--profile <file>`. A file that crossexam merely finds in the folder can't choose what runs or who pays: `bin`, `binArgs`, `allowedTools`, `passEnv` and `anySignIn` work only when you name the file with `--profile`, on `resume` too. `verify` and `preserve` always need `--profile`, because the profile picks their Docker images and protected resources. `resume`, `submit` and `approve` trust the state folder, so don't continue a run that arrived with someone else's repository. `anySignIn: true` accepts a sign-in that isn't a Claude or ChatGPT plan, such as an API key, whose use may be billed.
@@ -192,20 +335,6 @@ Only a capability that is `intended` and has executable checks is shown as decla
   }
 }
 ```
-
-## Status
-
-Version 0.1 includes `plan`, the first browser pass of `verify`, `preserve` and `hunt`. The default tests run frozen tests on local Node with a fake Docker command. The opt-in Docker test also checks `preserve` against a planted regression. `hunt`, per-pool budgets and the usage-limit pause have not yet run against real Claude or Codex, and `verify` has run against a real Docker daemon only in the opt-in test described under Verify, on Docker Desktop for Windows (server 29.7.2). In the first live `plan` run the reviser, whose prompt lacked the drafts, found them on disk in folders named after their authors. The reviser now gets the drafts as A and B, and every Codex step's log is searched for such a look.
-
-Next:
-- **The files an agent read in the cache key**, so that editing them reruns the steps that read them.
-- **Claude's reads logged**, so that its blind steps are checked too.
-- **Running `hunt`'s witnesses:** a step that executes each surviving finding's failing test or browser steps and keeps the result. Today the witness is only read by a skeptic.
-- **Guards in code, for both models:** no writes outside the step's worktree, a scope check of every diff, and no `reset --hard`, `clean` or `branch -D`.
-- **`implement`, `repair` and `ship`:** a failing test first and the smallest change, then a pull request built from the receipts.
-- **An MCP adapter**, so that an agent can start runs and read reports without carrying the results in its context.
-
-Run the tests with `npm test`.
 
 ## License
 

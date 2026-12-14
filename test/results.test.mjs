@@ -25,7 +25,7 @@ function report(t, files, status = 0) {
     '--test', `--test-reporter=${reporter}`, '--test-reporter-destination=results.jsonl', ...Object.keys(files).filter((name) => !name.startsWith('node_modules/')),
   ], { cwd, env, encoding: 'utf8', timeout: 15000 });
   assert.ifError(child.error);
-  assert.equal(child.status, status, child.stderr);
+  assert.ok([status].flat().includes(child.status), `exit ${child.status}: ${child.stderr}`);
   return fs.readFileSync(path.join(cwd, 'results.jsonl'), 'utf8');
 }
 
@@ -100,7 +100,7 @@ test('a failed after hook alone prevents a clean result', (t) => {
     describe('suite', () => { after(() => { ${body} }); it('child', () => {}); });
   `;
   const baseline = run(t, { 'hook.mjs': source('') });
-  const candidate = run(t, { 'hook.mjs': source("throw Error('broken');") }, 1);
+  const candidate = run(t, { 'hook.mjs': source("throw Error('broken');") }, [1, 0]); // Node 22 exits 0 here; preserve then also reports the exit.
   const comparison = compareResults({ baseline, candidate });
   assert.equal(comparison.tests.length, 1);
   assert.equal(comparison.failures.length, 1);

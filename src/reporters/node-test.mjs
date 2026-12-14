@@ -31,6 +31,13 @@ function diagnostic(message) {
   }
 }
 
+// Node 22 reports an error outside any test, such as a crash while the file loads, only as this diagnostic.
+// When a test in the file also failed, nothing else in the results shows it.
+function stray(message) {
+  const match = /^Error: A resource generated asynchronous activity after the test ended\. This activity created the error "([\s\S]*)" which triggered an (?:uncaughtException|unhandledRejection) event/.exec(message);
+  return match && (diagnostic(match[1]) ?? { message: short(match[1]) });
+}
+
 function failure(error) {
   // An abort can arrive without a code or even a message.
   const { code = null, failureType = null, exitCode, signal } = error;
@@ -54,6 +61,7 @@ export default async function* report(source) {
   const names = [];
   const causes = new Map();
   const pending = new Map();
+  const strays = new Map();
   const counts = totals();
   let planned;
   let finished = 0;
@@ -62,6 +70,10 @@ export default async function* report(source) {
     if (type === 'test:stderr') {
       const cause = diagnostic(data.message);
       if (cause) causes.set(relative(data.entryFile ?? data.file), cause);
+    }
+    if (type === 'test:diagnostic' && data.nesting === 0 && data.file) {
+      const cause = stray(data.message);
+      if (cause) strays.set(relative(data.entryFile ?? data.file), cause);
     }
     // Unlike test:complete, these events are in tree order even with concurrent tests.
     if (type === 'test:start') names[data.nesting] = data.name;
@@ -80,8 +92,9 @@ export default async function* report(source) {
     let result;
     if (wrapper) {
       result = pending.get(file) ? interrupted(file) : { type: 'file', file };
-      if (type === 'test:fail') result.error = { ...failure(details.error), ...causes.get(file) };
+      if (type === 'test:fail') result.error = { ...failure(details.error), ...(causes.get(file) ?? strays.get(file)) };
       pending.delete(file);
+      if (result.error) strays.delete(file);
     } else {
       if (nesting === 0 && pending.get(file)) pending.set(file, pending.get(file) - 1);
       result = { type: 'test', file, ancestry: names.slice(0, nesting), name,
@@ -96,7 +109,12 @@ export default async function* report(source) {
   for (const [file, remaining] of pending) {
     if (!remaining) continue;
     counts.failures++;
+    strays.delete(file);
     yield line(interrupted(file));
+  }
+  for (const [file, cause] of strays) {
+    counts.failures++;
+    yield line({ type: 'file', file, error: { code: null, failureType: null, ...cause, message: redact(cause.message, secrets).slice(0, maxMessage) } });
   }
   yield line({ type: 'end', totals: counts });
 }

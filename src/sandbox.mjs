@@ -26,12 +26,22 @@ shift 3
 const defaultLaunch = launchTest + 'exec node --import tsx --test --test-reporter=spec "$@"\n';
 const customLaunch = launchTest + 'exec node "$@"\n';
 
+// A killed run can leave containers behind. Never remove them unasked; name them, and say how.
 export function assertReconciled(previous) {
-  for (const marker of ['in-flight.json', 'resources.json']) {
-    if (previous && fs.existsSync(path.join(previous, marker))) {
-      throw new Error(`Reconciliation required before resume. Inspect ${path.join(previous, marker)}.`);
-    }
-  }
+  const left = ['in-flight.json', 'resources.json'].filter((marker) => previous && fs.existsSync(path.join(previous, marker)));
+  if (!left.length) return;
+  let names = {};
+  try {
+    names = JSON.parse(fs.readFileSync(path.join(previous, 'resources.json'), 'utf8')).names ?? {};
+  } catch {}
+  const { network, ...containers } = names;
+  const commands = [
+    ...(Object.keys(containers).length ? ['docker rm --force ' + Object.values(containers).join(' ')] : []),
+    ...(network ? ['docker network rm ' + network] : []),
+  ];
+  throw new Error(`Reconciliation required before resume. Inspect ${path.join(previous, left[0])}.`
+    + (commands.length ? ` An attempt that was cut short may have left these running; remove them with \`${commands.join('` and `')}\`,` : ' Once nothing of it is running,')
+    + ` then delete ${left.join(' and ')} in that folder. Or start a new run.`);
 }
 
 export function validateImports(imports) {
