@@ -35,6 +35,9 @@ const NEXT = {
   done: () => 'Nothing. The run is finished.',
 };
 
+// Runs from before 0.1's receipt hash can't show whether their result file was edited.
+const unbound = (run) => (run.output?.resultHash ? null : "This run did not record its receipt's hash. Resume to refresh the evidence.");
+
 export function renderReport(run, dir) {
   const rows = Object.entries(run.steps).map(
     ([id, step]) =>
@@ -66,7 +69,7 @@ export function renderReport(run, dir) {
     return `- **${name}**: ${status}${gate.note ? `, with the note "${gate.note}"` : ''}${gate.files ? `. Files: ${gate.files.join(', ')}` : ''}${changed.length ? `. Files changed since approval: ${changed.join(', ')}` : ''}`;
   });
   const preserve = run.workflow === 'preserve';
-  const verification = (run.workflow === 'verify' || preserve) && dir ? verifyEvidence(dir, run.output?.resultHash) : undefined;
+  const verification = (run.workflow === 'verify' || preserve) && dir ? verifyEvidence(dir, run.output?.resultHash) ?? unbound(run) : undefined;
   let state = run.state;
   if (verification && (state === 'done' || (preserve && ['approved', 'awaiting_approval'].includes(state)))) state = 'stale';
   if (expired && ['approved', 'done'].includes(state)) state = 'awaiting_approval';
@@ -89,7 +92,7 @@ export function renderReport(run, dir) {
     ...(gates.length ? ['## Gates', '', ...gates, ''] : []),
     ...(verification ? ['## Verification', '', verification, ''] : []),
     ...(verification === null && preserve && run.output ? ['## Preservation', '', `Verdict **${run.output.verdict}**. Read \`preservation.md\` and \`preservation.json\` in \`${dir}\`.`, ''] : []),
-    ...(verification === null && !preserve && run.output?.evidence ? ['## Verification', '', `Passed. Evidence in \`${run.output.evidence}\`.`, ''] : []),
+    ...(verification === null && !preserve && run.output?.evidence ? ['## Verification', '', `The journey's tests passed. Evidence in \`${run.output.evidence}\`. crossexam did not check that a browser made the screenshots. Open them before relying on this pass.`, ''] : []),
     ...(run.error ? ['## Error', '', '```', run.error.split('\n').slice(0, 8).join('\n'), '```', ''] : []),
   ].join('\n');
 }

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { coverageReport, isPreserved, matchesGlob, renderCoverage, touched, validateManifest } from '../src/capabilities.mjs';
+import { coverageReport, isDeclared, matchesGlob, renderCoverage, touched, validateManifest } from '../src/capabilities.mjs';
 
 const cli = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'bin', 'crossexam.mjs');
 
@@ -49,24 +49,24 @@ test('duplicate ids, missing dependencies, empty executable checks and a known-d
   assert.equal(validateManifest(withItem({ status: 'known-defect', issue: 'https://example.test/issues/1' })).length, 0);
 });
 
-test('only an intended capability with executable checks is preserved', () => {
+test('only an intended capability with executable checks is declared', () => {
   const [login, exported, notes, theme] = good().capabilities;
-  assert.deepEqual([login, exported, notes, theme].map(isPreserved), [true, false, false, false]);
-  assert.equal(isPreserved({ ...login, status: 'unverified' }), false);
-  assert.equal(isPreserved({ ...login, coverage: 'source' }), false);
+  assert.deepEqual([login, exported, notes, theme].map(isDeclared), [true, false, false, false]);
+  assert.equal(isDeclared({ ...login, status: 'unverified' }), false);
+  assert.equal(isDeclared({ ...login, coverage: 'source' }), false);
 });
 
 test('the coverage table and summary are right', () => {
   const report = coverageReport(good());
-  assert.deepEqual(report.rows.map((row) => [row.id, row.checks, row.preserved]), [['login', 1, true], ['export', 1, false], ['notes', 0, false], ['theme', 0, false]]);
-  assert.equal(report.summary.preserved, 1);
+  assert.deepEqual(report.rows.map((row) => [row.id, row.checks, row.declared]), [['login', 1, true], ['export', 1, false], ['notes', 0, false], ['theme', 0, false]]);
+  assert.equal(report.summary.declared, 1);
   assert.deepEqual(report.summary.status, { intended: 2, 'known-defect': 1, unverified: 1 });
   const out = renderCoverage(report);
-  assert.match(out, /^capability\s+coverage\s+status\s+checks\s+preserved/);
+  assert.match(out, /^capability\s+coverage\s+status\s+checks\s+declared/);
   assert.match(out, /export\s+executable\s+known-defect \(#12\)\s+1\s+no/);
   assert.match(out, /login\s+executable\s+intended\s+1\s+yes/);
-  assert.match(out, /4 capabilities, 1 preserved/);
-  assert.match(out, /never counted as preserved/);
+  assert.match(out, /4 capabilities, 1 declared/);
+  assert.match(out, /never counted as declared/);
 });
 
 test('globs: **, *, ? and Windows separators', () => {
@@ -105,8 +105,14 @@ test('crossexam coverage prints the table, is read-only, and fails on an invalid
   const before = fs.readdirSync(dir);
   const ok = run('coverage', file);
   assert.equal(ok.code, 0, ok.err);
-  assert.match(ok.out, /4 capabilities, 1 preserved/);
+  assert.match(ok.out, /4 capabilities, 1 declared/);
   assert.deepEqual(fs.readdirSync(dir), before);
+  assert.match(ok.out, /No check was run/);
+  const absent = run('coverage', file, '--cwd', dir);
+  assert.equal(absent.code, 1);
+  assert.match(absent.out, /Check files not found: /);
+  fs.writeFileSync(file, JSON.stringify(withItem({ coverage: 'executable', checks: [{ file: 'a.mjs', pattern: '[' }] })));
+  assert.match(run('coverage', file).err, /invalid "pattern": \[/);
   fs.writeFileSync(file, JSON.stringify(withItem({ coverage: 'executable', checks: [] })));
   const bad = run('coverage', file);
   assert.equal(bad.code, 1);

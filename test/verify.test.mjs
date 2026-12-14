@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { execute } from '../src/engine.mjs';
 import { fixedLane } from '../src/lanes/fixed.mjs';
+import { renderReport } from '../src/report.mjs';
 import { createRun, loadRun, runDir } from '../src/store.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { latestAttempt, verifyEvidence } from '../src/verify-receipts.mjs';
@@ -194,4 +195,32 @@ test('verify leaves an interrupted Docker action for reconciliation without disp
   assert.match((await f.go(run)).error, /Reconciliation required/);
   assert.match(f.evidence(run), /requires reconciliation/);
   assert.deepEqual(f.calls(), before);
+});
+
+test('verify notices an edited result and says that the browser is unproven', async (t) => {
+  const f = setup(t);
+  const run = f.create();
+  const done = await f.go(run);
+  assert.equal(done.state, 'done', done.error);
+  const dir = runDir(f.state, run.id);
+  assert.match(renderReport(done, dir), /did not check that a browser made the screenshots/);
+  assert.doesNotMatch(renderReport(done, dir), /State \*\*stale/);
+  const file = path.join(f.receipts(run), 'result.json');
+  const edited = readJson(file);
+  edited.inputs.image = 'sha256:' + 'f'.repeat(64);
+  writeJson(file, edited);
+  assert.match(renderReport(done, dir), /State \*\*stale[\s\S]*result receipt is missing or stale/);
+  assert.match(renderReport({ ...done, output: { ...done.output, resultHash: undefined } }, dir), /State \*\*stale/);
+});
+
+for (const rule of ['export-ignore', 'export-subst']) test(`verify refuses a full export changed by ${rule}`, async (t) => {
+  const f = setup(t);
+  fs.writeFileSync(path.join(f.repo, 'module.mjs'), '// $Format:%H$\n');
+  fs.writeFileSync(path.join(f.repo, '.gitattributes'), `module.mjs ${rule}\n`);
+  f.git('add', '.');
+  f.git('commit', '-qm', 'attributes');
+  const result = await f.go(f.create({ candidate: f.git('rev-parse', 'HEAD') }));
+  assert.equal(result.state, 'failed');
+  assert.match(result.error, /Archived file missing or changed: module\.mjs/);
+  assert.deepEqual(f.calls(), []);
 });

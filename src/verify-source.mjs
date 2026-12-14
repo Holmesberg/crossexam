@@ -46,7 +46,7 @@ async function checkTree(git, repo, ref, paths) {
     const match = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)$/.exec(entry);
     if (!match) throw new Error('Candidate contains an unsupported Git tree entry. Links and submodules cannot be mounted.');
     const file = relativeFile(match[2], 'candidate file');
-    if (paths) blobs.set(file, match[1]);
+    blobs.set(file, match[1]);
     if (file.split('/').some((name) => /^(?:\.git|con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)|[. ]$/i.test(name) || name.includes('~'))) {
       throw new Error(`Unsupported candidate path: ${file}`);
     }
@@ -92,12 +92,12 @@ export async function exportCandidate({ source, dir, repo, candidate, git, tar, 
   await git(treeCommand(repo, ['archive', '--format=tar', `--output=${archive}`, candidate.commit], paths));
   await tar(['-xf', path.basename(archive), '-C', path.relative(dir, source).split(path.sep).join('/')]);
   fs.unlinkSync(archive);
-  // A limited export must contain the exact blobs, even with export-ignore or export-subst.
+  // Before any revert, the export must hold the commit's exact files, even with export-ignore or export-subst.
   for (const [file, id] of blobs) {
     const location = path.join(source, file);
     const data = fs.lstatSync(location, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(location);
     if (!data || createHash(id.length === 40 ? 'sha1' : 'sha256').update(`blob ${data.length}\0`).update(data).digest('hex') !== id) {
-      throw new Error(`Archived file missing or changed: ${file}`);
+      throw new Error(`Archived file missing or changed: ${file}. Export and line-ending rules in .gitattributes can cause this.`);
     }
   }
   if (!candidate.reverts.length) return;

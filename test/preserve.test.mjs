@@ -309,11 +309,13 @@ test('protected database ports block preserve before Docker', async (t) => {
 });
 
 test('touched capabilities require intended coverage and a matching preserved test in the baseline manifest', async (t) => {
-  const f = setup(t, { 'app/src/new': 'changed', 'app/tests/caps.json': '{}' }, { capabilities: 'tests/caps.json' });
+  const f = setup(t, { 'app/src/new': 'changed', 'app/tests/caps.json': '{}', 'README.md': 'changed' }, { capabilities: 'tests/caps.json' });
   const report = await review(f);
   assert.equal(report.counts.preserved, 2);
   assert.deepEqual(report.uncovered.map((item) => item.id), ['gap', 'absent']);
   assert.match(f.md(), /not covered[\s\S]*gap/);
+  assert.deepEqual(report.unmapped, ['README.md', 'app/tests/caps.json']);
+  assert.match(f.md(), /no capability names[\s\S]*README\.md/);
 });
 
 test('Git archive attributes cannot silently remove a changed module', async (t) => {
@@ -334,4 +336,38 @@ test('invalid packs fail validation before Docker', async (t) => {
   const f = setup(t, {}, { tests: ['src/value.mjs'] });
   assert.match((await f.go()).error, /outside frozen/);
   assert.deepEqual(f.calls(), []);
+});
+
+for (const [mode, edits] of [['exit-7', {}], ['exit-1', {}], ['exit-137', regression], ['exit-0', regression]]) {
+  test(`a candidate test process that ends with ${mode}, against its own results, is never preserved`, async (t) => {
+    const f = setup(t, edits, {}, mode);
+    const report = await review(f);
+    assert.equal(report.unexplainedExits[0].side, 'candidate');
+    assert.equal(report.unexplainedExits[0].code, Number(mode.slice(5)));
+    assert.match(f.md(), /ended in a way its results do not explain/);
+    if (edits === regression) assert.equal(report.counts.regressed, 1);
+  });
+}
+
+test('an ordinary regression needs no exit explanation', async (t) => {
+  const report = await review(setup(t, regression));
+  assert.deepEqual(report.unexplainedExits, []);
+});
+
+test('a clean rerun keeps an unanswered gate, and an answer releases it', async (t) => {
+  const once = { 'app/src/value.mjs': `
+    const url = process.env.TEST_DATABASE_URL;
+    export default url.includes('000001-candidate-0-db') ? 2 : 1;` };
+  const f = setup(t, once);
+  await review(f);
+  for (const _ of [1, 2]) {
+    const report = await review(f);
+    assert.equal(report.counts.flaky, 0);
+    assert.equal(report.unanswered.attempt, '000001');
+    assert.match(f.md(), /nobody has reviewed[\s\S]*value · flaky/);
+  }
+  f.cli('approve', '--note', 'Seen.');
+  const done = await f.go();
+  assert.equal(done.state, 'done', done.error);
+  assert.equal(f.report().verdict, 'preserved');
 });

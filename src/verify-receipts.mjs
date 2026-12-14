@@ -78,10 +78,10 @@ export function verifyEvidence(runDir, resultHash) {
     if (fs.existsSync(path.join(dir, 'in-flight.json'))) return 'An interrupted Docker action requires reconciliation.';
     if (fs.existsSync(path.join(dir, 'resources.json'))) return 'Run-owned Docker resources require reconciliation.';
     const resultFile = path.join(dir, 'result.json');
-    if (resultHash && !sameFiles({ [resultFile]: resultHash })) return 'The comparison receipt is missing or stale.';
     const result = readJson(resultFile, null);
     const compared = result?.result === 'compared';
     if (!compared && result?.result !== 'passed') return result?.error ?? 'The latest verification attempt did not pass.';
+    if (resultHash && !sameFiles({ [resultFile]: resultHash })) return 'The result receipt is missing or stale.';
     if (!sameFiles(result.files) || !/^\d{6}$/.test(result.sourceAttempt)) return 'Verification inputs are stale. Resume to refresh the evidence.';
     const source = path.join(receipts, result.sourceAttempt, 'source');
     if (!fs.existsSync(source) || !inside(resolvedPath(runDir), resolvedPath(source)) || hashCopy(source) !== result.inputs.source) {

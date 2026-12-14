@@ -63,7 +63,9 @@ Register the app's browser test in the profile:
 
 The test must bind its app server to `127.0.0.1` on `TEST_BROWSER_PORT`, use the supplied `TEST_DATABASE_URL` and write its required screenshots to `TEST_WITNESS_DIR`. It can use `buildWeb: true` to run Vite first. An `adapter` file beside the profile can supply the browser test when the candidate lacks `entry`. An optional `closest` test can leave diagnostic evidence when the browser entry is unavailable. List additional `fixtures` relative to `appDir` to record their individual hashes. Protected paths are resolved from the command's working directory. A profile can scope a path exception to its `stateRoot/runs/<id>` with `{ "path": "…", "allowRun": true }`.
 
-Each attempt keeps its command receipts, redacted output and screenshot hashes. `resume` reuses a matching archived copy and refreshes Docker and browser evidence. If an attempt was interrupted, inspect `in-flight.json` and `resources.json` in the latest attempt. Reconcile the named Docker resources before clearing the markers and resuming.
+Each attempt keeps its command receipts, redacted output and screenshot hashes. `resume` reuses a matching archived copy and refreshes Docker and browser evidence. If an attempt was interrupted, inspect `in-flight.json` and `resources.json` in the latest attempt. Reconcile the named Docker resources before clearing the markers and resuming. A change to the recorded result makes the run stale.
+
+**A pass doesn't prove that a browser ran.** The candidate's own test writes the screenshots, and crossexam checks only that they are valid PNG files. Open them before relying on the pass.
 
 To run `verify` against your own local Docker daemon, use `npm run test:docker` (opt-in, not part of `npm test`). It builds one small image from a pinned `node` base with `tsx` and `pg` (needs the network once, free), uses `postgres:17-alpine`, and runs the unchanged workflow on a synthetic two-file app. It asserts that the network is internal with `gateway_mode_ipv4=isolated`, that nothing publishes a port, that the container reaches its database by name and cannot reach the internet or the host (with a control on the default network showing both are reachable there), that the root file system is read-only with every capability dropped, that bind mounts and the PNG witness work, that no password reaches the receipts, that resuming reuses the copy, and that a failing journey still removes every resource and keeps valid receipts. It removes only what it created.
 
@@ -88,7 +90,7 @@ Both commits run the baseline's pack and frozen files at `root`, each with its o
 
 To check stored data, commit a second pack with `"seed": ["node", "src/seed.mjs"]` and only the tests that read old data. Before each side's tests, including reruns, the command runs once in its own container with the baseline's sources and any baseline build output, using `TEST_DATABASE_URL` to fill that run's fresh database. A failed seed stops the run.
 
-Read `preservation.md` for the verdict and `preservation.json` for each test. Changed frozen files are listed even on a clean run. Unresolved changes, flaky results or uncovered capabilities open the `behavior` gate. Approve in your own words and resume for a fresh comparison. Incomplete results stop the run. No agents start.
+Read `preservation.md` for the verdict and `preservation.json` for each test. Changed frozen files are listed even on a clean run. Unresolved changes, flaky results, uncovered capabilities, or a test process whose exit code its results don't explain open the `behavior` gate. Approve in your own words and resume for a fresh comparison. If you resume without answering, a clean comparison of the same commits keeps the gate open and lists what the earlier attempt found. Incomplete results stop the run. No agents start.
 
 ## Hunt
 
@@ -151,7 +153,7 @@ If a command line isn't signed in, route its lane with `--lane claude=host` (or 
 - `checks` is a list of `{ file, pattern? }`: a test file and an optional test-name pattern. `paths` is a list of globs (`**`, `*`, `?`; Windows backslashes are accepted). `upgradeRisk` is `low`, `medium`, `high` or `unknown`. `dependsOn` lists the ids of other capabilities in the same manifest.
 - Unknown fields or values, duplicate ids, a `dependsOn` naming a missing id, and a known defect without an issue are all rejected.
 
-Only a capability that is `intended` and has executable checks is shown as preserved. A known defect or an unverified capability never is, whatever its checks. The report ends with counts by coverage and status. For capabilities whose `paths` match a changed file, `preserve` also checks that each named check matches a preserved test.
+Only a capability that is `intended` and has executable checks is shown as declared. A known defect or an unverified capability never is, whatever its checks. `coverage` runs nothing, so declared means only that the manifest names the checks; add `--cwd <app folder>` to fail when one of their files is missing. The report ends with counts by coverage and status. For capabilities whose `paths` match a changed file, `preserve` also checks that each named check matches a preserved test, and it lists changed files that no capability names.
 
 ## What it guarantees
 

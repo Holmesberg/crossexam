@@ -138,8 +138,9 @@ export default {
         throw new Error('Verification inputs or receipts changed during the attempt.');
       }
       const sourceAttempt = path.basename(path.dirname(source));
-      attempt.finish({ result: 'passed', files, witnesses, sourceAttempt, sourceCommands, commands });
-      return { evidence: dir, witnesses: Object.keys(witnesses), reusedSource: source !== newSource };
+      // The test wrote these images itself, so they don't show that a browser ran.
+      attempt.finish({ result: 'passed', browser: 'unproven', files, witnesses, sourceAttempt, sourceCommands, commands });
+      return { evidence: dir, resultHash: fileHash(path.join(dir, 'result.json')), browser: 'unproven', witnesses: Object.keys(witnesses), reusedSource: source !== newSource };
     } catch (error) {
       attempt.fail(error);
     }

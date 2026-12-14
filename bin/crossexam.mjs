@@ -26,7 +26,8 @@ Usage:
                                         optionally with --minutes and --tokens it took
   crossexam approve <id> --note <text>  Approve the waiting gate, in the approver's own words
   crossexam coverage <manifest>         Read-only: print each capability's coverage, status and checks from a
-                                        capability manifest; exits non-zero when the manifest is invalid
+                                        capability manifest; exits non-zero when the manifest is invalid,
+                                        or when --cwd <dir> lacks a check's file
   crossexam lanes                       Check which agent command lines are signed in
 
 Options:
@@ -135,6 +136,7 @@ function summarize(run) {
   if (run.state === 'failed') console.log(run.error?.split('\n')[0]);
   if (run.output?.findings && run.state === 'done') console.log(`Findings: ${run.output.findings} (${run.output.surviving} surviving, ${run.output.rejected} rejected, control ${run.output.control})`);
   if (run.output?.evidence && run.state === 'done') console.log(`Evidence: ${run.output.evidence}`);
+  if (run.output?.browser === 'unproven' && run.state === 'done') console.log('crossexam did not check that a browser made the screenshots. Open them before relying on this pass.');
   if (run.workflow === 'preserve' && ['done', 'awaiting_approval'].includes(run.state)) {
     console.log(fs.readFileSync(path.join(runDir(state, run.id), 'preservation.md'), 'utf8'));
   }
@@ -283,7 +285,10 @@ switch (command) {
     } catch (error) {
       fail(error.code === 'ENOENT' ? `No manifest at ${rest[0]}.` : error.message);
     }
-    console.log(renderCoverage(coverageReport(manifest)));
+    const root = options.cwd && path.resolve(options.cwd);
+    const report = coverageReport(manifest, root);
+    console.log(renderCoverage(report));
+    if (report.missing?.length) process.exitCode = 1;
     break;
   }
   case 'lanes': {

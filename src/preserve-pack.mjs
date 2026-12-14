@@ -88,11 +88,13 @@ export async function prepare(attempt, inputs) {
   const changed = (await git(['-C', repo, 'diff', '--no-renames', '--name-only', '-z', baseline.commit, candidate.commit, '--'])).split('\0').filter(Boolean);
   const changedFrozen = changed.filter((file) => pack.frozen.some((p) => within(file, fromApp(p))));
   let capabilities = [];
+  let unmapped;
   if (pack.capabilities) {
     const manifest = await show(fromApp(pack.capabilities));
     const errors = validateManifest(manifest);
     if (errors.length) throw new Error(`Invalid capability manifest. ${errors.join(' ')}`);
     capabilities = touched(manifest, changed);
+    unmapped = changed.filter((file) => !touched(manifest, [file]).length);
   }
 
   const same = [];
@@ -126,5 +128,5 @@ export async function prepare(attempt, inputs) {
   const after = await copy('candidate', candidate, live.filter((file) => !removed.includes(file)));
   for (const file of removed) fs.mkdirSync(path.join(after, file), { recursive: true });
   const commits = { baseline: baseline.commit, candidate: candidate.commit };
-  return { pack, source, before, after, commits, changedFrozen, capabilities, same };
+  return { pack, source, before, after, commits, changedFrozen, capabilities, unmapped, same };
 }

@@ -142,6 +142,13 @@ export function compareResults({ baseline, candidate, reruns = {} }) {
   return { tests, failures };
 }
 
+// Node's runner exits 0 when nothing failed and 1 when something did. Any other pairing means the process
+// ended in a way its results don't show, such as a crash after the last test or a kill for memory.
+export function exitExplained(code, { tests, suites, failures }) {
+  const failed = failures.length > 0 || [...tests, ...suites].some((row) => ['failed', 'cancelled'].includes(row.outcome));
+  return code === (failed ? 1 : 0);
+}
+
 export function needsRerun({ tests, failures }) {
   const files = new Set(failures.map((row) => row.file));
   for (const row of tests) {

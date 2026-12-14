@@ -90,4 +90,5 @@ if (output && name.includes('candidate')) {
     fs.writeFileSync(file, JSON.stringify(end) + '\n');
   }
 }
+if (output && name.includes('candidate') && mode.startsWith('exit-')) process.exit(Number(mode.slice(5)));
 process.exit(child.status ?? 1);

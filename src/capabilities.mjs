@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { readJson } from './util.mjs';
 
 export const COVERAGE = ['executable', 'source', 'documentation', 'none', 'unknown'];
@@ -9,6 +11,14 @@ const text = (value) => typeof value === 'string' && value.trim() !== '';
 const textList = (value) => Array.isArray(value) && value.every(text);
 
 // Every problem in a parsed manifest, as plain sentences. An empty list means it is valid.
+function validPattern(pattern) {
+  try {
+    return Boolean(new RegExp(pattern));
+  } catch {
+    return false;
+  }
+}
+
 export function validateManifest(manifest) {
   const errors = [];
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return ['The manifest must be an object with a "capabilities" list.'];
@@ -37,6 +47,7 @@ export function validateManifest(manifest) {
         for (const key of Object.keys(check)) if (!['file', 'pattern'].includes(key)) bad(`${where} has an unknown field "${key}".`);
         if (!text(check.file)) bad(`${where} needs a non-empty "file".`);
         if (check.pattern !== undefined && !text(check.pattern)) bad(`${where} has an empty "pattern".`);
+        else if (check.pattern !== undefined && !validPattern(check.pattern)) bad(`${where} has an invalid "pattern": ${check.pattern}`);
       });
       if (item.coverage === 'executable' && !checks.length) bad('executable coverage needs at least one check.');
     }
@@ -58,27 +69,29 @@ export function loadManifest(file) {
   return manifest;
 }
 
-// Only an intended capability with executable checks counts as a preserved contract.
-export const isPreserved = (capability) =>
+// Declared means the manifest names checks for intended behavior. Only running them shows that it still holds.
+export const isDeclared = (capability) =>
   capability.status === 'intended' && capability.coverage === 'executable' && (capability.checks?.length ?? 0) > 0;
 
-export function coverageReport(manifest) {
+export function coverageReport(manifest, root) {
   const rows = manifest.capabilities.map((capability) => ({
     id: capability.id,
     coverage: capability.coverage,
     status: capability.status,
     checks: capability.checks?.length ?? 0,
     upgradeRisk: capability.upgradeRisk ?? 'unknown',
-    preserved: isPreserved(capability),
+    declared: isDeclared(capability),
     ...(capability.issue && { issue: capability.issue }),
   }));
   const by = (field, values) => Object.fromEntries(values.map((value) => [value, rows.filter((row) => row[field] === value).length]));
-  return { rows, summary: { total: rows.length, preserved: rows.filter((row) => row.preserved).length, coverage: by('coverage', COVERAGE), status: by('status', STATUS) } };
+  const files = [...new Set(manifest.capabilities.flatMap((item) => (item.checks ?? []).map((check) => check.file)))];
+  const missing = root && files.filter((file) => !fs.statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile());
+  return { rows, ...(missing && { missing }), summary: { total: rows.length, declared: rows.filter((row) => row.declared).length, coverage: by('coverage', COVERAGE), status: by('status', STATUS) } };
 }
 
-export function renderCoverage({ rows, summary }) {
-  const head = ['capability', 'coverage', 'status', 'checks', 'preserved'];
-  const body = rows.map((row) => [row.id, row.coverage, row.issue ? `${row.status} (${row.issue})` : row.status, String(row.checks), row.preserved ? 'yes' : 'no']);
+export function renderCoverage({ rows, summary, missing }) {
+  const head = ['capability', 'coverage', 'status', 'checks', 'declared'];
+  const body = rows.map((row) => [row.id, row.coverage, row.issue ? `${row.status} (${row.issue})` : row.status, String(row.checks), row.declared ? 'yes' : 'no']);
   const widths = head.map((title, at) => Math.max(title.length, ...body.map((line) => line[at].length)));
   const line = (cells) => cells.map((cell, at) => cell.padEnd(widths[at])).join('  ').trimEnd();
   const list = (counts) => Object.entries(counts).filter(([, n]) => n).map(([key, n]) => `${n} ${key}`).join(', ') || 'none';
@@ -86,10 +99,12 @@ export function renderCoverage({ rows, summary }) {
     line(head),
     ...body.map(line),
     '',
-    `${summary.total} capabilities, ${summary.preserved} preserved (intended, with executable checks).`,
+    `${summary.total} capabilities, ${summary.declared} declared (intended, with executable checks).`,
     `Coverage: ${list(summary.coverage)}.`,
     `Status: ${list(summary.status)}.`,
-    'A known-defect or unverified capability is never counted as preserved.',
+    'A known-defect or unverified capability is never counted as declared.',
+    'No check was run. `crossexam run preserve` runs them.',
+    ...(missing?.length ? ['', `Check files not found: ${missing.join(', ')}.`] : []),
   ].join('\n');
 }
 

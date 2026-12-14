@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isPreserved } from '../capabilities.mjs';
+import { isDeclared } from '../capabilities.mjs';
 import { changedGateFiles } from '../gates.mjs';
 import { imageBlob, mountPath, prepare } from '../preserve-pack.mjs';
-import { compareResults, identity, needsRerun, parseResults, summarize } from '../results.mjs';
+import { compareResults, exitExplained, identity, needsRerun, parseResults, summarize } from '../results.mjs';
 import { bind, createSandbox } from '../sandbox.mjs';
-import { fileHash, sha256, stable, writeJson } from '../util.mjs';
+import { fileHash, readJson, sha256, stable, writeJson } from '../util.mjs';
 import { resolvedPath, runPolicy, validateImages } from '../verify-policy.mjs';
 import { redact, sameFiles, startAttempt, validCommands } from '../verify-receipts.mjs';
 import { hashCopy } from '../verify-source.mjs';
@@ -20,13 +20,17 @@ const reports = ['preservation.json', 'preservation.md'];
 const fullName = (test) => [...test.ancestry, test.name].join(' ');
 
 function markdown(report, seeded) {
-  const { verdict, counts, tests, failures, changedFrozen, uncovered, buildFailure, flakyFiles } = report;
+  const { verdict, counts, tests, failures, changedFrozen, uncovered, unmapped, buildFailure, flakyFiles, unexplainedExits, unanswered } = report;
   const lines = [
     verdict === 'preserved' ? 'The candidate preserved the tested behavior.' : 'The owner needs to review the changes before accepting the candidate.',
     '', Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(', '), '',
   ];
   if (seeded) lines.push('Each side started on data written by the baseline.', '');
   if (buildFailure) lines.push(buildFailure, '');
+  if (unexplainedExits.length) lines.push('A test process ended in a way its results do not explain, so they may be incomplete:', '',
+    ...unexplainedExits.map(({ side, run, code }) => `- ${side}, run ${run + 1}: exit ${code}`), '');
+  if (unanswered) lines.push(`Attempt ${unanswered.attempt} compared the same commits and found differences that nobody has reviewed. This attempt did not show them, which can mean they come and go:`, '',
+    ...unanswered.findings.map((line) => '- ' + line), '');
   for (const row of tests) {
     if (row.class !== 'preserved') lines.push(`- ${row.file} · ${fullName(row)} · **${row.class}** · ${row.message}`);
   }
@@ -34,6 +38,7 @@ function markdown(report, seeded) {
   if (flakyFiles.length) lines.push('', 'Flaky files', ...flakyFiles.map((file) => '- ' + file));
   if (changedFrozen.length) lines.push('', 'Changed frozen files (candidate copies ignored)', ...changedFrozen.map((file) => '- ' + file));
   if (uncovered.length) lines.push('', 'Capabilities not covered', ...uncovered.map(({ id, name }) => `- ${id} · ${name}`));
+  if (unmapped?.length) lines.push('', 'Changed files that no capability names', ...unmapped.map((file) => '- ' + file));
   return lines.map((line) => line.replace(/[\x00-\x1f\x7f]/g, ' ')).join('\n') + '\n';
 }
 
@@ -55,7 +60,7 @@ async function compare(ctx, attempt, inputs) {
     runDir: ctx.dir, repo: attempt.repo, names, mounts });
   policy({ database: stem + '-baseline-0-db' });
   attempt.track(workflowFiles);
-  const { pack, source, before, after, commits, changedFrozen, capabilities, same } = await prepare(attempt, inputs);
+  const { pack, source, before, after, commits, changedFrozen, capabilities, unmapped, same } = await prepare(attempt, inputs);
   const reporter = path.join(source, 'reporter');
   fs.mkdirSync(path.join(reporter, 'reporters'), { recursive: true });
   for (const file of ['redact.mjs', 'reporters/node-test.mjs']) fs.copyFileSync(new URL('../' + file, import.meta.url), path.join(reporter, file));
@@ -73,6 +78,7 @@ async function compare(ctx, attempt, inputs) {
   }
 
   const flaky = new Set();
+  const unexplainedExits = [];
   const built = {};
   const buildHashes = {};
   let buildFailure;
@@ -112,7 +118,7 @@ async function compare(ctx, attempt, inputs) {
     }
     if (seed) names.seed = id + '-seed';
     policy(names, [...sources, reporter, output, ...buildMounts, ...(side === 'candidate' && seed ? seed.mounts : [])]);
-    await sandbox.tests({ names, databaseImage, password, databaseArgs: pack.databaseArgs, timeoutMs, side, seed: seed?.args }, [
+    const { code } = await sandbox.tests({ names, databaseImage, password, databaseArgs: pack.databaseArgs, timeoutMs, side, seed: seed?.args }, [
       ...args, ...bind(reporter, '/crossexam/reporter', true), ...bind(output, '/crossexam/results'),
       '--entrypoint', 'node', image, ...pack.imports.flatMap((name) => ['--import', name]),
       '--test', `--test-concurrency=${pack.concurrency}`, '--test-reporter=file:///crossexam/reporter/reporters/node-test.mjs',
@@ -129,6 +135,7 @@ async function compare(ctx, attempt, inputs) {
       flaky.add(name);
     }
     if (result.files.some((name) => !requested.includes(name))) throw new Error(`Unexpected file in ${side} results.`);
+    if (!exitExplained(code, result)) unexplainedExits.push({ side, run: round, code });
     return result;
   }
 
@@ -165,19 +172,41 @@ async function compare(ctx, attempt, inputs) {
     }
   }
   const { counts, clean } = summarize(comparison);
-  const uncovered = capabilities.filter((item) => !isPreserved(item) || !item.checks.every(({ file, pattern }) => {
+  const uncovered = capabilities.filter((item) => !isDeclared(item) || !item.checks.every(({ file, pattern }) => {
     const match = pattern && new RegExp(pattern);
     return tests.some((test) => test.class === 'preserved' && test.file === file && (!match || match.test(fullName(test))));
   }));
-  const verdict = clean && !buildFailure && !flaky.size && !uncovered.length ? 'preserved' : 'review';
-  return { verdict, counts, tests, failures, buildFailure, flakyFiles: [...flaky], changedFrozen, uncovered,
+  const verdict = clean && !buildFailure && !flaky.size && !uncovered.length && !unexplainedExits.length ? 'preserved' : 'review';
+  return { verdict, counts, tests, failures, buildFailure, flakyFiles: [...flaky], changedFrozen, uncovered, unmapped, unexplainedExits,
     ...commits, pack: inputs.pack, image, databaseImage, seeded: Boolean(pack.seed && !buildFailure) };
+}
+
+// What an earlier attempt at the same commits found, if its gate was never answered.
+function unansweredFindings(ctx, report, earlier) {
+  if (ctx.run.gates.behavior?.status !== 'awaiting') return undefined;
+  let before;
+  try {
+    before = readJson(ctx.file(reports[0]));
+  } catch {
+    return { attempt: 'before this one', findings: ['Its report is missing or unreadable.'] };
+  }
+  if (before.baseline !== report.baseline || before.candidate !== report.candidate) return undefined;
+  if (before.unanswered) return before.unanswered;
+  const rows = [
+    ...(before.buildFailure ? [before.buildFailure] : []),
+    ...(before.tests ?? []).filter((row) => row.class !== 'preserved').map((row) => `${row.file} · ${fullName(row)} · ${row.class}${row.message ? ` · ${row.message}` : ''}`),
+    ...(before.flakyFiles ?? []).map((file) => `${file} · flaky`),
+    ...(before.unexplainedExits ?? []).map(({ side, run, code }) => `${side}, run ${run + 1} · exit ${code}`),
+    ...(before.uncovered ?? []).map(({ id }) => `${id} · capability not covered`),
+  ];
+  return { attempt: path.basename(earlier?.evidence ?? 'before this one'), findings: rows.length ? rows : ['See its receipts.'] };
 }
 
 export default {
   name: 'preserve',
   summary: 'Compare two commits with the same frozen tests.',
   async run(ctx, inputs) {
+    const earlier = ctx.run.output;
     delete ctx.run.output;
     const attempt = startAttempt(ctx);
     const { dir, files, commands, password } = attempt;
@@ -191,6 +220,10 @@ export default {
       const outputs = hashCopy(path.join(dir, 'outputs'));
       const gate = ctx.run.gates.behavior;
       if (gate?.status === 'approved' && changedGateFiles(ctx.dir, gate).length) gate.status = 'awaiting';
+      if (report.verdict === 'preserved') {
+        report.unanswered = unansweredFindings(ctx, report, earlier);
+        if (report.unanswered) report.verdict = 'review';
+      }
       writeJson(ctx.file(reports[0]), report);
       ctx.write(reports[1], markdown(report, seeded));
       for (const file of reports) files[ctx.file(file)] = fileHash(ctx.file(file));
