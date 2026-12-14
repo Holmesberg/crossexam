@@ -1,9 +1,18 @@
 const SECRET_KEY = /(?:password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|authorization|cookie)$/i;
 
-const redactValue = (value, key) => {
-  if (typeof value === 'string') return SECRET_KEY.test(key ?? '') ? '[redacted]' : redact(value);
-  if (Array.isArray(value)) return value.map((item) => redactValue(item, key));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, redactValue(item, name)]));
+const redactValue = (value, key, depth = 0) => {
+  if (typeof value === 'string') {
+    if (SECRET_KEY.test(key ?? '')) return '[redacted]';
+    // A string can hold JSON again, such as a tool's output inside an event.
+    if (depth < 8 && /^\s*[[{]/.test(value)) {
+      try {
+        return JSON.stringify(redactValue(JSON.parse(value), undefined, depth + 1));
+      } catch {}
+    }
+    return redact(value);
+  }
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, key, depth));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, redactValue(item, name, depth)]));
   return value;
 };
 
@@ -22,14 +31,15 @@ export function redactLog(text) {
   return lines.map((line, index) => parsed[index] ?? redact(line)).join('\n');
 }
 
+// Every repetition is bounded or starts at a literal, so the time stays proportional to the text. Agents print megabytes.
 export function redact(text, secrets = []) {
   let clean = String(text ?? '');
   for (const secret of secrets.filter(Boolean)) clean = clean.replaceAll(secret, '[redacted]');
   return clean
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:)[^\s/@]+@/gi, '$1[redacted]@')
+    .replace(/(:\/\/[^\s/@:]{1,256}:)[^\s/@]{1,1024}@/g, '$1[redacted]@')
     .replace(/\b(?:Bearer|Basic)\s+[\w+\/.=-]+/gi, '[redacted authorization]')
-    .replace(/((?:[\w-]*(?:password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key)|(?:authorization|cookie|key))["']?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]]+)/gi, '$1[redacted]')
+    .replace(/((?:password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|authorization|cookie|key)(?:\\{0,8}["'])?\s{0,64}[:=]\s{0,64})(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]]+)/gi, '$1[redacted]')
     .replace(/-----BEGIN (?:[^\r\n]* )?PRIVATE KEY-----[\s\S]*?(?:-----END (?:[^\r\n]* )?PRIVATE KEY-----|$)/g, '[redacted private key]')
-    .replace(/\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w_]{12,}|AIza[\w-]{25,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+)\b/g, '[redacted token]')
-    .replace(/\b[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+\b/g, '[redacted email]');
+    .replace(/\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w_]{12,}|AIza[\w-]{25,}|AKIA[A-Z0-9]{16}|eyJ[\w-]{1,2000}\.eyJ[\w-]{1,20000}\.[\w-]{1,2000})\b/g, '[redacted token]')
+    .replace(/[\w.!#$%&'*+/=?^`{|}~-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}\b/g, '[redacted email]');
 }

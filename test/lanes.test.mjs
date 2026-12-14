@@ -168,3 +168,12 @@ test('logs lose secrets, even inside escaped JSON, and stay readable', () => {
   assert.ok(!log.includes('hunter2'), log);
   assert.equal(JSON.parse(log.split('\n')[0]).usage.input_tokens, 7);
 });
+
+test('redaction keeps pace with megabytes of unbroken text, and reaches JSON nested inside strings', () => {
+  const started = Date.now();
+  for (const unit of ['a', 'a.b-', 'token', 'ab+', 'eyJa-', 'x@']) redactLog(JSON.stringify({ item: { aggregated_output: unit.repeat(400000 / unit.length) } }));
+  assert.ok(Date.now() - started < 20000, `took ${Date.now() - started} ms`);
+  const nested = JSON.stringify({ text: JSON.stringify({ text: JSON.stringify({ secret: 'hunter2' }) }) });
+  assert.ok(!redactLog(nested).includes('hunter2'));
+  assert.equal(redactLog('see https://user:hunter2@example.test/x and mail a.b@example.test'), 'see https://user:[redacted]@example.test/x and mail [redacted email]');
+});

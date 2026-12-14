@@ -57,6 +57,12 @@ Options:
   --tokens <n>        With submit: the tokens the host agent reported in total
 `;
 
+// One plain line for a bad command, not a stack trace. CROSSEXAM_DEBUG=1 shows where it came from.
+process.on('uncaughtException', (error) => {
+  console.error(process.env.CROSSEXAM_DEBUG ? error : String(error?.message ?? error).split('\n')[0]);
+  process.exit(1);
+});
+
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
   options: {
