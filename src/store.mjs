@@ -98,6 +98,9 @@ function holder(file) {
   }
 }
 
+// True while a live process holds the run's lock.
+export const lockedRun = (dir) => holder(path.join(dir, 'active.json'))?.live === true;
+
 // One process at a time may change a run. Take the lock before loading the run, or the copy may already be old.
 export function acquire(state, id, { waitMs = 0 } = {}) {
   const file = path.join(runDir(state, id), 'active.json');
@@ -125,7 +128,7 @@ export function acquire(state, id, { waitMs = 0 } = {}) {
     } else if (now && !now.live && holder(takeover)?.live === false) {
       throw new Error(`Run ${id} was interrupted while it was being recovered. Check that no crossexam process is running, then delete ${takeover}.`);
     } else if (Date.now() >= until && (now?.live || tries >= 50)) {
-      throw new Error(`Run ${id} is already active${now?.record.pid ? ` in process ${now.record.pid}` : ''}. Try again when it stops.`);
+      throw new Error(`Run ${id} is already active${now?.record.pid ? ` in process ${now.record.pid}` : ''}. Try again when it stops. If no crossexam process is running, delete ${file}.`);
     }
     if (now || tries) sleepSync(20);
   }

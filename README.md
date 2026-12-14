@@ -92,6 +92,8 @@ To check stored data, commit a second pack with `"seed": ["node", "src/seed.mjs"
 
 Read `preservation.md` for the verdict and `preservation.json` for each test. Changed frozen files are listed even on a clean run. Unresolved changes, flaky results, uncovered capabilities, or a test process whose exit code its results don't explain open the `behavior` gate. Approve in your own words and resume for a fresh comparison. If you resume without answering, a clean comparison of the same commits keeps the gate open and lists what the earlier attempt found. Incomplete results stop the run. No agents start.
 
+**Preserve catches accidents, not cheating.** The frozen tests import the candidate's code into their own process, so a candidate written to tamper with the test tools, for instance by replacing `assert.equal`, can fake a pass. Read the diff for changes that touch test tooling.
+
 ## Hunt
 
 ```sh

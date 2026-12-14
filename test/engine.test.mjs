@@ -380,3 +380,13 @@ test('a loss check that says incomplete but names nothing is not reported as not
   assert.match(renderLoss({ complete: false, losses: [] }, 'codex', ['claude', 'codex']), /named no loss/);
   assert.match(renderLoss({ complete: true, losses: [] }, 'codex', ['claude', 'codex']), /Nothing material was lost/);
 });
+
+test('a run whose process died is reported as interrupted, not running', async () => {
+  const { state, brief } = workspace();
+  const { lanes } = fakeLanes({ lossy: false });
+  const run = await execute({ state, run: start(state, brief), workflow: plan, lanes });
+  assert.match(renderReport({ ...run, state: 'running' }, runDir(state, run.id)), /State \*\*interrupted\*\*[\s\S]*crossexam resume/);
+  const release = acquire(state, run.id);
+  assert.match(renderReport({ ...run, state: 'running' }, runDir(state, run.id)), /State \*\*running\*\*/);
+  release();
+});

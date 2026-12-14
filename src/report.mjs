@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { changedGateFiles } from './gates.mjs';
-import { runDir } from './store.mjs';
+import { lockedRun, runDir } from './store.mjs';
 import { writeText } from './util.mjs';
 import { verifyEvidence } from './verify-receipts.mjs';
 
@@ -31,6 +31,7 @@ const NEXT = {
   waiting_host: (run) => `Fulfil the waiting steps (\`crossexam pending ${run.id}\`), submit each, then \`crossexam resume ${run.id}\`.`,
   paused_budget: (run) => `Raise the budget in the profile or spec, then \`crossexam resume ${run.id}\`.`,
   paused_limit: (run) => `A subscription reported its usage limit. Wait for it to reset, then \`crossexam resume ${run.id}\`; finished steps are reused.`,
+  interrupted: (run) => `The process running it stopped before it could record why. \`crossexam resume ${run.id}\` continues; finished steps are reused.`,
   failed: (run) => `Read the error and the failed step's stderr.txt, fix the cause, then \`crossexam resume ${run.id}\`.`,
   done: () => 'Nothing. The run is finished.',
 };
@@ -72,6 +73,7 @@ export function renderReport(run, dir) {
   const preserve = run.workflow === 'preserve';
   const verification = (run.workflow === 'verify' || preserve) && dir ? verifyEvidence(dir, run.output?.resultHash) ?? unbound(run) : undefined;
   let state = run.state;
+  if (state === 'running' && dir && !lockedRun(dir)) state = 'interrupted'; // its process died without recording why
   if (verification && (state === 'done' || (preserve && ['approved', 'awaiting_approval'].includes(state)))) state = 'stale';
   if (expired && ['approved', 'done'].includes(state)) state = 'awaiting_approval';
   return [
