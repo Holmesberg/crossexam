@@ -111,7 +111,7 @@ These runs test crossexam itself. They say nothing about how good the models' an
 
 | What | Command | Result |
 |---|---|---|
-| Unit and workflow tests | `npm test` | Every test passes on Windows (Node 20) and Alpine Linux (Node 20 and 22) |
+| Unit and workflow tests | `npm test` | Every test passes on Windows (Node 20) and Alpine Linux (Node 20, 22 and 24) |
 | Random faults | `node stress/chaos.mjs 1 300` | 300 of 300 runs finish with every rule intact, on Windows and Linux |
 | Hostile input | `node stress/fuzz.mjs` | 3,000 log strings, 2,000 malformed answers, 27 bad commands: no crash, no leaked secret |
 | Killed runs | `node stress/crash.mjs` | The run resumes, and no agent keeps running beside its replacement |
