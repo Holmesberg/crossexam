@@ -18,7 +18,7 @@ One model reviewing its own work tends to like it. crossexam gives the same task
 
 ## Quick start
 
-You need Node 20 or newer and both command lines signed in with your plans: `claude auth login --claudeai` and `codex login`. crossexam removes API keys, custom endpoints and Bedrock or Vertex switches, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `OPENAI_API_KEY`, from every agent's environment, along with GitHub tokens. A command line signed in with an API key would still bill it, so check how `crossexam lanes` says each one is signed in.
+You need Node 20 or newer and both command lines signed in with your plans: `claude auth login --claudeai` and `codex login`. crossexam removes API keys, custom endpoints and Bedrock or Vertex switches, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` and `OPENAI_API_KEY`, from every agent's environment, along with GitHub tokens. A command line signed in with anything but a Claude or ChatGPT plan is refused, because its use may be billed; `crossexam lanes` shows how each one is signed in.
 
 To get the `crossexam` command, run `npm link` in this folder. Without it, use `node bin/crossexam.mjs` wherever this page says `crossexam`. On Windows, crossexam also finds the `codex.exe` that the Codex desktop app installs outside `PATH`.
 
@@ -165,8 +165,10 @@ Only a capability that is `intended` and has executable checks is shown as decla
 - **Pools.** A pool is one account's allowance, by default one per lane; give lanes the same `pool` name to share one. `budget.pools.<name>` can set `maxAgents`, `maxMinutes` (reserved before a step starts, at `agentMinutes` each) and `maxTokens`. Only one agent per pool is active at a time (`poolActive`, or `maxActive` per pool). The checks run before dispatch, for host steps too, and the report lists each pool's agents, time and tokens. If a command line reports a usage limit, the run pauses as `paused_limit`, steps queued on that pool never launch, and `resume` continues after the limit resets, reusing finished steps. Usage-limit messages are recognised by their wording, so a new wording would show as an ordinary failure.
 - **Read-only by default.** Claude gets only Read, Grep and Glob. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed, and a profile can't add one. Claude loads only your own settings, so a target repository's hooks and project settings (its `CLAUDE.md` included) don't apply; list files agents should read under `context`.
 - **Only what agents need.** A command line gets a short list of environment variables, such as `PATH` and its own configuration folder. Other variables, including `DATABASE_URL`, stay behind unless you name them in `passEnv`; API keys never pass. Text that looks like a secret is removed from the logs kept for each step. An agent's answer is kept as written.
-- **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. Approvals from earlier versions still work.
-- **Host steps.** When a command line isn't signed in, its steps can fall back to `host`. crossexam writes the prompt to a file, and you or another agent answers it with `crossexam submit`. A submitted answer is kept even if that command line signs in before the run resumes.
+- **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. An approval from an earlier version that recorded no hashes must be given again.
+- **Host steps.** When a command line isn't signed in, its steps can fall back to `host`. crossexam writes the prompt to a file, and you or another agent answers it with `crossexam submit`. An answer that doesn't fit the format its prompt gives is refused with the reasons, and a submitted answer can be replaced until the run uses it. It is kept even if that command line signs in before the run resumes.
+- **One change at a time.** `resume`, `submit` and `approve` lock the run first, so two of them can't overwrite each other.
+- **Exit codes for scripts.** `run` and `resume` exit 0 only when the run is done: 1 means it failed, 3 that it waits for approval, 4 that it waits for a host, and 5 that a budget or usage limit paused it.
 
 ## Profile
 

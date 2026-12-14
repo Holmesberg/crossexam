@@ -11,7 +11,6 @@ export function loadProfile(named, folder = process.cwd(), name = 'crossexam.jso
   const found = path.join(folder, name);
   const file = named ? path.resolve(folder, named) : fs.existsSync(found) ? found : null;
   if (!file) {
-    if (name !== 'crossexam.json') throw new Error(`The profile this run used is missing: ${found}. Name one with --profile.`);
     return { file: null, profile: {} };
   }
   const profile = readJson(file);

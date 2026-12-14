@@ -9,8 +9,8 @@ import { changedGateFiles, gateHashes } from '../src/gates.mjs';
 import { createLanes } from '../src/lanes/index.mjs';
 import { loadProfile } from '../src/profile.mjs';
 import { renderReport, writeReport } from '../src/report.mjs';
-import { appendEvent, createRun, listRuns, loadRun, runDir, saveRun } from '../src/store.mjs';
-import { iso, readJson } from '../src/util.mjs';
+import { acquire, appendEvent, createRun, listRuns, loadRun, runDir, saveRun } from '../src/store.mjs';
+import { iso, parseJsonLoose, readJson, schemaErrors, writeText } from '../src/util.mjs';
 import { inside, resolvedPath } from '../src/verify-policy.mjs';
 import { workflows } from '../src/workflows/index.mjs';
 
@@ -29,6 +29,9 @@ Usage:
                                         capability manifest; exits non-zero when the manifest is invalid,
                                         or when --cwd <dir> lacks a check's file
   crossexam lanes                       Check which agent command lines are signed in
+
+Exit codes of run and resume: 0 done, 1 failed, 3 waiting for approval, 4 waiting for a host, 5 paused by a budget or a
+usage limit. lanes exits 1 when a command line is unavailable.
 
 Options:
   --state <dir>       Where runs are kept (default: ./.crossexam)
@@ -109,6 +112,7 @@ function profileFor(named) {
 }
 
 function savedProfile(file) {
+  if (!fs.existsSync(file)) fail(`The profile this run used is missing: ${file}. Name one with --profile.`);
   try {
     return loadProfile(undefined, path.dirname(file), path.basename(file));
   } catch (error) {
@@ -142,12 +146,26 @@ function summarize(run) {
   }
 }
 
-async function go(run, profile) {
+// Scripts can tell a finished run from one that waits for somebody.
+const EXIT = { done: 0, failed: 1, awaiting_approval: 3, waiting_host: 4, paused_budget: 5, paused_limit: 5 };
+
+// Locks a run before loading it. The lock goes when this process ends.
+function open(id, waitMs) {
+  try {
+    const known = loadRun(state, id).id;
+    const release = acquire(state, known, { waitMs });
+    return { run: loadRun(state, known), release };
+  } catch (error) {
+    return fail(error.message);
+  }
+}
+
+async function go(run, profile, release) {
   const workflow = workflows[run.workflow];
   if (!workflow) fail(`Unknown workflow ${run.workflow}.`);
-  const result = await execute({ state, run, workflow, lanes: createLanes(), profile });
+  const result = await execute({ state, run, workflow, lanes: createLanes(), profile, release });
   summarize(result);
-  if (result.state === 'failed') process.exitCode = 1;
+  process.exitCode = EXIT[result.state] ?? 1;
 }
 
 if (options.help || !command) {
@@ -198,7 +216,7 @@ switch (command) {
     break;
   }
   case 'resume': {
-    const run = loadRun(state, rest[0]);
+    const { run, release } = open(rest[0], 0);
     const fresh = ['verify', 'preserve'].includes(run.workflow);
     if (run.state === 'done' && !fresh && !Object.values(run.gates).some((gate) => changedGateFiles(runDir(state, run.id), gate).length)) {
       fail(`Run ${run.id} is already done.`);
@@ -210,7 +228,7 @@ switch (command) {
     // A saved run can come with a repository too, so the profile it names is trusted only when named again here.
     const { file, profile } = options.profile || !run.spec.profileFile ? profileFor(options.profile) : savedProfile(run.spec.profileFile);
     if (fresh) run.spec.profileFile = file;
-    await go(run, profile);
+    await go(run, profile, release);
     break;
   }
   case 'status': {
@@ -234,10 +252,19 @@ switch (command) {
   case 'submit': {
     const [id, stepId, file] = rest;
     if (!id || !stepId || !file) fail('Usage: crossexam submit <id> <step> <file>');
-    const run = loadRun(state, id);
+    const answer = fs.readFileSync(path.resolve(file), 'utf8');
+    const { run } = open(id, 5000);
     const step = run.steps[stepId];
-    if (step?.status !== 'waiting_host') fail(`Step ${stepId} is not waiting for a host.`);
-    fs.copyFileSync(path.resolve(file), path.join(runDir(state, run.id), 'steps', stepId, 'output.md'));
+    // An answer can be replaced until the run has used it.
+    if (!['waiting_host', 'submitted'].includes(step?.status)) fail(`Step ${stepId} is not waiting for a host.`);
+    const folder = path.join(runDir(state, run.id), 'steps', stepId);
+    const schema = readJson(path.join(folder, 'schema.json'), null);
+    if (!answer.trim()) fail(`${file} is empty.`);
+    if (schema) {
+      const json = parseJsonLoose(answer);
+      const errors = json === undefined ? ['the answer is not JSON'] : schemaErrors(schema, json);
+      if (errors.length) fail(`Not submitted. Step ${stepId} needs an answer in the format its prompt gives:\n${errors.slice(0, 10).map((line) => `  ${line}`).join('\n')}`);
+    }
     const measured = {};
     for (const [name, value] of [['minutes', options.minutes], ['tokens', options.tokens]]) {
       if (value === undefined) continue;
@@ -245,6 +272,7 @@ switch (command) {
       if (!Number.isFinite(number) || number < 0) fail(`--${name} expects a number, not "${value}".`);
       measured[name] = number;
     }
+    writeText(path.join(folder, 'output.md'), answer);
     run.steps[stepId] = {
       ...step,
       status: 'submitted',
@@ -260,10 +288,11 @@ switch (command) {
     break;
   }
   case 'approve': {
-    const run = loadRun(state, rest[0]);
+    const { run } = open(rest[0], 5000);
     const dir = runDir(state, run.id);
     const waiting = (gate) => gate && (gate.status === 'awaiting' || changedGateFiles(dir, gate).length);
     const gate = options.gate ?? Object.keys(run.gates).find((name) => waiting(run.gates[name]));
+    if (run.state === 'running') fail(`Run ${run.id} was interrupted. Resume it first, so that you approve what it ends with.`);
     if (!gate || !waiting(run.gates[gate])) fail('No gate is waiting.');
     if (!options.note?.trim()) fail('Approve needs --note with the approver\'s own words.');
     const fileHashes = gateHashes(dir, run.gates[gate].files);
@@ -297,6 +326,7 @@ switch (command) {
     for (const name of ['claude', 'codex']) {
       const status = await lanes[name].available(profile.lanes?.[name] ?? {});
       console.log(`${name}: ${status.ok ? 'ready' : 'unavailable'}, ${status.detail}`);
+      if (!status.ok) process.exitCode = 1;
     }
     break;
   }

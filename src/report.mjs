@@ -64,9 +64,10 @@ export function renderReport(run, dir) {
   let expired = false;
   const gates = Object.entries(run.gates).map(([name, gate]) => {
     const changed = gate.status === 'approved' && dir ? changedGateFiles(dir, gate) : gate.changedFiles ?? [];
+    const old = gate.status === 'approved' && !gate.fileHashes; // recorded before approvals were tied to file contents
     const status = gate.status === 'approved' && changed.length ? 'approval expired' : gate.status;
     if (status === 'approval expired') expired = true;
-    return `- **${name}**: ${status}${gate.note ? `, with the note "${gate.note}"` : ''}${gate.files ? `. Files: ${gate.files.join(', ')}` : ''}${changed.length ? `. Files changed since approval: ${changed.join(', ')}` : ''}`;
+    return `- **${name}**: ${status}${gate.note ? `, with the note "${gate.note}"` : ''}${gate.files ? `. Files: ${gate.files.join(', ')}` : ''}${changed.length ? `. ${old ? "It doesn't say what the files contained, so it needs renewing" : `Files changed since approval: ${changed.join(', ')}`}` : ''}`;
   });
   const preserve = run.workflow === 'preserve';
   const verification = (run.workflow === 'verify' || preserve) && dir ? verifyEvidence(dir, run.output?.resultHash) ?? unbound(run) : undefined;

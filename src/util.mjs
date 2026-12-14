@@ -66,7 +66,7 @@ export function ownArgs(config = {}) {
   return args;
 }
 
-function sleepSync(ms) {
+export function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
@@ -123,6 +123,23 @@ export function missingRequired(schema, value) {
   if (!schema || schema.type !== 'object') return [];
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ['(not an object)'];
   return (schema.required ?? []).filter((key) => !(key in value));
+}
+
+// Checks the parts of JSON Schema that the workflows use, and says where an answer departs from them.
+export function schemaErrors(schema, value, at = 'the answer') {
+  const kind = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+  if (schema.type && kind !== schema.type) return [`${at} must be ${schema.type}, not ${kind}`];
+  if (schema.enum && !schema.enum.includes(value)) return [`${at} must be one of ${schema.enum.join(', ')}`];
+  if (kind === 'array') return schema.items ? value.flatMap((item, index) => schemaErrors(schema.items, item, `${at}[${index}]`)) : [];
+  if (kind !== 'object') return [];
+  const known = schema.properties ?? {};
+  return [
+    ...(schema.required ?? []).filter((key) => !Object.hasOwn(value, key)).map((key) => `${at} lacks ${key}`),
+    ...Object.entries(value).flatMap(([key, item]) => {
+      if (Object.hasOwn(known, key)) return schemaErrors(known[key], item, `${at}.${key}`);
+      return schema.additionalProperties === false ? [`${at} has an unknown ${key}`] : [];
+    }),
+  ];
 }
 
 export function findBin(name, env = process.env) {

@@ -19,8 +19,8 @@ export class Pause extends Error {
 export const DEFAULT_BUDGET = { maxAgents: 12, maxParallel: 2, agentMinutes: 30, totalMinutes: 180, poolActive: 1, pools: {} };
 const STEP_ID = /^[a-z0-9][a-z0-9-]*$/;
 
-export async function execute({ state, run, workflow, lanes, profile = {} }) {
-  const release = acquire(state, run.id);
+// `release` comes from a caller that already holds the run's lock, so that it could load the run safely.
+export async function execute({ state, run, workflow, lanes, profile = {}, release = acquire(state, run.id) }) {
   const startedAt = Date.now();
   const budget = { ...DEFAULT_BUDGET, ...(profile.budget ?? {}), ...(run.spec.budget ?? {}) };
   run.state = 'running';

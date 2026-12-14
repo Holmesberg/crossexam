@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { execute } from '../src/engine.mjs';
+import { gateHashes } from '../src/gates.mjs';
 import { renderReport } from '../src/report.mjs';
 import { acquire, createRun, runDir } from '../src/store.mjs';
 import { scrubEnv } from '../src/util.mjs';
@@ -78,7 +80,7 @@ test('without approval nothing reruns, and after approval the run finishes from 
   run = await execute({ state, run, workflow: plan, lanes });
   assert.equal(run.state, 'awaiting_approval');
   assert.equal(calls.length, 6);
-  run.gates.plan = { ...run.gates.plan, status: 'approved', note: 'go' };
+  run.gates.plan = { ...run.gates.plan, status: 'approved', note: 'go', fileHashes: gateHashes(runDir(state, run.id), run.gates.plan.files) };
   run = await execute({ state, run, workflow: plan, lanes });
   assert.equal(run.state, 'done');
   assert.equal(calls.length, 6);
@@ -276,6 +278,44 @@ test('an interrupted attempt from a dead process is recovered and logged', () =>
   const release = acquire(state, run.id);
   release();
   assert.match(fs.readFileSync(path.join(runDir(state, run.id), 'events.ndjson'), 'utf8'), /recovered-interrupted-attempt/);
+});
+
+test('a run held by this process cannot be taken again until it is released', () => {
+  const { state, brief } = workspace();
+  const run = start(state, brief);
+  const release = acquire(state, run.id);
+  assert.throws(() => acquire(state, run.id), /already active/);
+  release();
+  acquire(state, run.id)();
+});
+
+test('of many processes racing for a dead lock, only one holds it at a time', async () => {
+  const { state, brief, dir } = workspace();
+  const run = start(state, brief);
+  fs.writeFileSync(path.join(runDir(state, run.id), 'active.json'), JSON.stringify({ pid: 999999, since: 'then' }));
+  const count = path.join(dir, 'count.txt');
+  const inside = path.join(dir, 'inside');
+  fs.writeFileSync(count, '0');
+  const script = `
+    import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+    import { acquire } from ${JSON.stringify(new URL('../src/store.mjs', import.meta.url).href)};
+    const [state, id, count, inside] = process.argv.slice(1);
+    for (let i = 0; i < 5; i += 1) {
+      const release = acquire(state, id, { waitMs: 60000 });
+      fs.mkdirSync(inside); // fails if another process is in here
+      const n = Number(fs.readFileSync(count, 'utf8'));
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3);
+      fs.writeFileSync(count, String(n + 1));
+      fs.rmdirSync(inside);
+      release();
+    }`;
+  const codes = await Promise.all(Array.from({ length: 8 }, () => new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, state, run.id, count, inside], { stdio: ['ignore', 'ignore', 'inherit'] });
+    child.on('close', resolve);
+  })));
+  assert.deepEqual(codes, Array(8).fill(0));
+  assert.equal(fs.readFileSync(count, 'utf8'), '40');
 });
 
 test('the report separates cached input from the rest', () => {

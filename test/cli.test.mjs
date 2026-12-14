@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,7 +36,7 @@ const runId = (text) => text.match(/run (\S+?)[.:]/)[1];
 test('run, approve with the approver\'s words, and resume to done', () => {
   const { run } = setup(true);
   const started = run('run', 'plan', '--brief', 'brief.md');
-  assert.equal(started.code, 0, started.out);
+  assert.equal(started.code, 3, started.out);
   assert.match(started.out, /awaiting_approval/);
   const id = runId(started.out);
   const again = run('resume', id);
@@ -63,7 +63,7 @@ test('editing an approved synthesis requires approval of the new bytes', () => {
   assert.match(run('resume', id).out, /: done\./);
 });
 
-test('approvals recorded by older versions still resume', () => {
+test('an approval recorded without file hashes needs renewing', () => {
   const { dir, run } = setup(true);
   const id = runId(run('run', 'plan', '--brief', 'brief.md').out);
   assert.equal(run('approve', id, '--note', 'Approved.').code, 0);
@@ -72,7 +72,12 @@ test('approvals recorded by older versions still resume', () => {
   delete record.gates.plan.fileHashes;
   delete record.published;
   fs.writeFileSync(file, JSON.stringify(record));
-  assert.match(run('resume', id).out, /: done\./);
+  assert.match(run('status', id).out, /needs renewing/);
+  assert.equal(run('resume', id).code, 3);
+  assert.equal(run('approve', id, '--note', 'Still approved.').code, 0);
+  const done = run('resume', id);
+  assert.equal(done.code, 0);
+  assert.match(done.out, /: done\./);
 });
 
 test('a signed-out claude falls back to host steps that a person or agent fulfils', () => {
@@ -130,6 +135,10 @@ test('resume does not trust the profile a saved run names', () => {
   const result = spawnSync(process.execPath, [cli, 'resume', id], { cwd: dir, encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /--profile/);
+  fs.rmSync(path.join(dir, 'profile.json'));
+  const missing = spawnSync(process.execPath, [cli, 'resume', id], { cwd: dir, encoding: 'utf8' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /profile this run used is missing/);
 });
 
 test('an API-key sign-in, or a lane routed to one, starts no agent', () => {
@@ -151,4 +160,62 @@ test('a routed step is checked, launched and counted as the lane that answers it
   const record = JSON.parse(fs.readFileSync(path.join(dir, '.crossexam', 'runs', runId(result.out), 'run.json'), 'utf8'));
   assert.deepEqual(Object.keys(record.pools), ['codex']);
   assert.equal(record.pools.codex.agentsStarted, record.usage.agentsStarted);
+});
+
+test('answers submitted at the same moment are all kept', async () => {
+  const { dir, run } = setup(true);
+  const started = run('run', 'plan', '--brief', 'brief.md', '--lane', 'claude=host', '--lane', 'codex=host');
+  assert.equal(started.code, 4, started.out);
+  const id = runId(started.out);
+  const steps = ['draft-claude', 'draft-codex'];
+  const codes = await Promise.all(steps.map((step) => {
+    fs.writeFileSync(path.join(dir, `${step}.md`), `Answer for ${step}.`);
+    return new Promise((resolve) => spawn(process.execPath, [cli, 'submit', id, step, `${step}.md`], { cwd: dir }).on('close', resolve));
+  }));
+  assert.deepEqual(codes, [0, 0]);
+  const record = JSON.parse(fs.readFileSync(path.join(dir, '.crossexam', 'runs', id, 'run.json'), 'utf8'));
+  assert.deepEqual(steps.map((step) => record.steps[step].status), ['submitted', 'submitted']);
+});
+
+test('a malformed host answer is refused, and a submitted one can be replaced', () => {
+  const { dir, run } = setup(false);
+  const id = runId(run('run', 'plan', '--brief', 'brief.md').out);
+  const put = (name, value) => fs.writeFileSync(path.join(dir, name), typeof value === 'string' ? value : JSON.stringify(value));
+  put('draft.md', 'A plan from the host.');
+  put('better.md', 'A better plan.');
+  assert.equal(run('submit', id, 'draft-claude', 'draft.md').code, 0);
+  assert.equal(run('submit', id, 'draft-claude', 'better.md').code, 0);
+  assert.equal(run('resume', id).code, 4);
+  const step = path.join(dir, '.crossexam', 'runs', id, 'steps');
+  assert.equal(fs.readFileSync(path.join(step, 'draft-claude', 'output.md'), 'utf8'), 'A better plan.');
+  for (const [bad, message] of [
+    ['no JSON here', /not JSON/],
+    [{ findings: 'none' }, /findings must be array, not string/],
+    [{ verdict: 'fine', findings: [] }, /verdict must be one of/],
+    [{ verdict: 'sound', findings: [{ severity: 'minor' }] }, /findings\[0\] lacks claim/],
+  ]) {
+    put('bad.json', bad);
+    const result = run('submit', id, 'critique-by-claude', 'bad.json');
+    assert.equal(result.code, 1);
+    assert.match(result.out, message);
+    assert.ok(!fs.existsSync(path.join(step, 'critique-by-claude', 'output.md')));
+  }
+  put('good.json', { verdict: 'sound', findings: [] });
+  assert.equal(run('submit', id, 'critique-by-claude', 'good.json').code, 0);
+  assert.equal(run('resume', id).code, 4);
+  assert.match(run('submit', id, 'critique-by-claude', 'good.json').out, /not waiting for a host/);
+});
+
+test('nothing changes a run while another process holds it', () => {
+  const { dir, run } = setup(true);
+  const id = runId(run('run', 'plan', '--brief', 'brief.md').out);
+  const folder = path.join(dir, '.crossexam', 'runs', id);
+  fs.writeFileSync(path.join(folder, 'active.json'), JSON.stringify({ pid: process.pid }));
+  const before = fs.readFileSync(path.join(folder, 'run.json'), 'utf8');
+  for (const args of [['resume', id], ['approve', id, '--note', 'Yes.']]) {
+    const result = run(...args);
+    assert.equal(result.code, 1);
+    assert.match(result.out, /already active/);
+  }
+  assert.equal(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'), before);
 });
