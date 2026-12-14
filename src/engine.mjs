@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { changedGateFiles } from './gates.mjs';
 import { addUsage, isUsageLimit, poolBlock, poolName, poolState } from './pools.mjs';
+import { redact } from './redact.mjs';
 import { acquire, appendEvent, runDir, saveRun } from './store.mjs';
 import { writeReport } from './report.mjs';
 import { iso, missingRequired, parseJsonLoose, sha256, stable, writeJson, writeText } from './util.mjs';
@@ -117,9 +118,15 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     return [...attempts, previous];
   }
 
-  async function resolveLane(wanted) {
+  // The command line whose sign-in, settings and allowance a step uses. A host stands in for the lane it was asked as.
+  function answering(wanted) {
     const routed = run.spec.laneOverrides?.[wanted];
-    if (routed) return routed;
+    return routed && routed !== 'host' ? routed : wanted;
+  }
+
+  async function resolveLane(wanted) {
+    if (run.spec.laneOverrides?.[wanted] === 'host') return 'host';
+    wanted = answering(wanted);
     if (wanted === 'host') return 'host';
     if (!lanes[wanted]) throw new Error(`Unknown lane ${wanted}.`);
     if (!availability.has(wanted)) availability.set(wanted, await lanes[wanted].available(profile.lanes?.[wanted] ?? {}));
@@ -146,7 +153,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     const record = run.steps[id];
     if (record?.hash === hash && record.status === 'submitted') {
       const result = finishFromFiles(id, schema);
-      addUsage(poolState(run, poolName(profile, wanted)), record.usage, record.durationMs);
+      addUsage(poolState(run, poolName(profile, answering(wanted))), record.usage, record.durationMs);
       run.steps[id] = { ...record, status: 'done', finishedAt: iso(), ...(blind && { blindness: blindness(stepDir(id), 'host', prompt) }) };
       save();
       log({ type: 'step-done', id, lane: 'host' });
@@ -157,7 +164,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       const limit = overBudget() ?? blockedByPool(wanted, budget.agentMinutes * 60000)?.reason;
       if (limit) throw new Pause('paused_budget', { reason: limit, step: id });
       run.usage.agentsStarted += 1;
-      poolState(run, poolName(profile, wanted)).agentsStarted += 1;
+      poolState(run, poolName(profile, answering(wanted))).agentsStarted += 1;
     }
     const attempts = setAside(id, record, blind);
     const schemaNote = schema
@@ -179,7 +186,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
   }
 
   function blockedByPool(wanted, wantMs) {
-    const name = poolName(profile, wanted);
+    const name = poolName(profile, answering(wanted));
     const block = poolBlock({ state: poolState(run, name), cap: poolCap(name), name, reservedMs: reserved.get(name) ?? 0, wantMs });
     return block && { ...block, pool: name };
   }
@@ -211,11 +218,12 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
 
     async agent({ id, lane: wanted, role, prompt, schema, sandbox = 'read-only', cwd, addDirs = [], blind = false }) {
       if (!STEP_ID.test(id)) throw new Error(`Step id "${id}" must be lowercase letters, digits and hyphens.`);
-      const config = profile.lanes?.[wanted] ?? {};
+      const payer = answering(wanted);
+      const config = profile.lanes?.[payer] ?? {};
       const workdir = cwd ?? run.spec.cwd ?? process.cwd();
       const dirs = [...(run.spec.addDirs ?? []), ...addDirs];
       const hash = sha256(
-        stable({ wanted, role, prompt, schema: schema ?? null, sandbox, cwd: workdir, addDirs: dirs, model: config.model ?? null, effort: config.effort ?? null }),
+        stable({ wanted, role, prompt, schema: schema ?? null, sandbox, cwd: workdir, addDirs: dirs, model: config.model ?? null, effort: config.effort ?? null, lane: payer === wanted ? undefined : payer }),
       );
       const record = run.steps[id];
       if (record?.hash === hash && record.status === 'done') {
@@ -228,7 +236,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
       if (record?.hash === hash && record.status === 'submitted') return hostStep({ id, hash, wanted, role, prompt, schema, blind });
       const lane = await resolveLane(wanted);
       if (lane === 'host') return hostStep({ id, hash, wanted, role, prompt, schema, blind });
-      const pool = poolName(profile, wanted);
+      const pool = poolName(profile, answering(wanted));
       const wantMs = budget.agentMinutes * 60000;
       await take(`pool:${pool}`, poolCap(pool).maxActive ?? budget.poolActive);
       await take('all', budget.maxParallel);
@@ -260,6 +268,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
           stepDir: stepDir(id),
           timeoutMs: budget.agentMinutes * 60000,
         });
+        if (result.error) result.error = redact(result.error);
         if (result.ok && schema) {
           const missing = missingRequired(schema, result.json);
           if (missing.length) Object.assign(result, { ok: false, error: `structured output lacks ${missing.join(', ')}` });

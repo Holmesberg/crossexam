@@ -11,7 +11,7 @@ import { createRun, loadRun, runDir } from '../src/store.mjs';
 import hunt, { judgeControl, makeSlices } from '../src/workflows/hunt.mjs';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
-const fake = (name) => ({ bin: process.execPath, binArgs: [path.join(fixtures, name)] });
+const fake = (name) => ({ bin: process.execPath, binArgs: [path.join(fixtures, name)], passEnv: ['FAKE_FAIL', 'FAKE_CLAUDE_SIGNED_OUT', 'FAKE_CODEX_SIGNED_OUT', 'FAKE_LIMIT_CLAUDE', 'FAKE_LIMIT_CODEX', 'FAKE_HUNT', 'FAKE_SKEPTIC', 'FAKE_AUTH'] });
 const profile = { lanes: { claude: fake('fake-claude.mjs'), codex: fake('fake-codex.mjs') }, hunt: { sliceFiles: 1 } };
 const lanes = () => ({ claude: claudeLane(), codex: codexLane() });
 const witness = { kind: 'failing-test', content: "import test from 'node:test'; test('x', () => { throw new Error('boom'); });" };

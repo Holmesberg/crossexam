@@ -1,12 +1,15 @@
+import os from 'node:os';
 import path from 'node:path';
-import { findBin, parseJsonLoose, runProcess, scrubEnv, writeText } from '../util.mjs';
+import { redact, redactLog } from '../redact.mjs';
+import { findBin, ownArgs, parseJsonLoose, runProcess, scrubEnv, writeText } from '../util.mjs';
 
 const READ_TOOLS = ['Read', 'Grep', 'Glob'];
 const WRITE_TOOLS = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch'];
 
 export function claudeArgs({ schema, sandbox, addDirs = [], config = {} }) {
   if (sandbox !== 'read-only') throw new Error('The claude lane runs read-only steps only in this version.');
-  const args = [...(config.binArgs ?? []), '-p', '--output-format', 'json', '--strict-mcp-config'];
+  // Only the owner's own settings load: a target repository's settings can hold hooks, which run commands.
+  const args = [...ownArgs(config), '-p', '--output-format', 'json', '--strict-mcp-config', '--setting-sources', 'user'];
   args.push('--allowedTools', ...(config.allowedTools ?? READ_TOOLS));
   args.push('--disallowedTools', ...WRITE_TOOLS);
   if (config.model) args.push('--model', config.model);
@@ -47,17 +50,19 @@ export function claudeLane() {
     async available(config = {}) {
       const executable = bin(config);
       if (!executable) return { ok: false, detail: 'claude was not found; set lanes.claude.bin or CROSSEXAM_CLAUDE_BIN' };
-      const result = await runProcess({ bin: executable, args: [...(config.binArgs ?? []), 'auth', 'status'], env: scrubEnv(), timeoutMs: 30000 });
+      const result = await runProcess({ bin: executable, args: [...ownArgs(config), 'auth', 'status'], cwd: os.homedir(), env: scrubEnv(process.env, config.passEnv), timeoutMs: 30000 });
       const status = parseJsonLoose(result.stdout);
-      if (status?.loggedIn) return { ok: true, detail: `signed in (${status.authMethod})` };
+      const plan = status?.authMethod === 'claude.ai' && (status.apiProvider ?? 'firstParty') === 'firstParty';
+      if (status?.loggedIn && (plan || config.anySignIn === true)) return { ok: true, detail: `signed in (${status.authMethod})` };
+      if (status?.loggedIn) return { ok: false, detail: `signed in with ${status.authMethod ?? 'an unknown method'}, not a Claude plan, so its use may be billed; run \`claude auth login --claudeai\`, or set lanes.claude.anySignIn` };
       if (status) return { ok: false, detail: 'not signed in; run `claude auth login --claudeai`' };
       return { ok: false, detail: `\`claude auth status\` failed with exit ${result.code}` };
     },
     async run({ prompt, schema, sandbox, cwd, addDirs, config, stepDir, timeoutMs }) {
       const args = claudeArgs({ schema, sandbox, addDirs, config });
-      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(), input: prompt, timeoutMs });
-      writeText(path.join(stepDir, 'stdout.txt'), result.stdout);
-      writeText(path.join(stepDir, 'stderr.txt'), result.stderr);
+      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(process.env, config.passEnv), input: prompt, timeoutMs });
+      writeText(path.join(stepDir, 'stdout.txt'), redactLog(result.stdout));
+      writeText(path.join(stepDir, 'stderr.txt'), redact(result.stderr));
       const meta = { exitCode: result.code, timedOut: result.timedOut, durationMs: result.durationMs };
       if (result.timedOut) return { ok: false, error: `timed out after ${Math.round(timeoutMs / 60000)} minutes`, meta };
       const parsed = parseClaude(result.stdout, schema);

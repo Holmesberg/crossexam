@@ -161,13 +161,14 @@ Only a capability that is `intended` and has executable checks is shown as prese
 - **Resumable.** A step reruns only if it failed or its prompt, schema, lane settings or folders changed. Editing a file an agent read doesn't rerun it yet. A crash, a budget pause or a gate only stops the run, and `resume` continues it. At a gate, `resume` reruns only the changed steps and stops there again. Earlier attempts keep their files, and their tokens count in the totals.
 - **Budgets.** A profile caps the number of agents, how many run at once, the minutes per agent and the minutes in total. Reaching a cap pauses the run. The report shows the tokens each command line reported, with the cached share apart.
 - **Pools.** A pool is one account's allowance, by default one per lane; give lanes the same `pool` name to share one. `budget.pools.<name>` can set `maxAgents`, `maxMinutes` (reserved before a step starts, at `agentMinutes` each) and `maxTokens`. Only one agent per pool is active at a time (`poolActive`, or `maxActive` per pool). The checks run before dispatch, for host steps too, and the report lists each pool's agents, time and tokens. If a command line reports a usage limit, the run pauses as `paused_limit`, steps queued on that pool never launch, and `resume` continues after the limit resets, reusing finished steps. Usage-limit messages are recognised by their wording, so a new wording would show as an ordinary failure.
-- **Read-only by default.** Claude gets only Read, Grep and Glob. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed.
+- **Read-only by default.** Claude gets only Read, Grep and Glob. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed, and a profile can't add one. Claude loads only your own settings, so a target repository's hooks and project settings (its `CLAUDE.md` included) don't apply; list files agents should read under `context`.
+- **Only what agents need.** A command line gets a short list of environment variables, such as `PATH` and its own configuration folder. Other variables, including `DATABASE_URL`, stay behind unless you name them in `passEnv`; API keys never pass. Text that looks like a secret is removed from the logs kept for each step. An agent's answer is kept as written.
 - **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. Approvals from earlier versions still work.
 - **Host steps.** When a command line isn't signed in, its steps can fall back to `host`. crossexam writes the prompt to a file, and you or another agent answers it with `crossexam submit`. A submitted answer is kept even if that command line signs in before the run resumes.
 
 ## Profile
 
-`crossexam.json` in the working folder, or `--profile <file>`:
+`crossexam.json` in the working folder, or `--profile <file>`. A file that crossexam merely finds in the folder can't choose what runs or who pays: `bin`, `binArgs`, `allowedTools`, `passEnv` and `anySignIn` work only when you name the file with `--profile`, on `resume` too. `anySignIn: true` accepts a sign-in that isn't a Claude or ChatGPT plan, such as an API key, whose use may be billed.
 
 ```json
 {
@@ -175,8 +176,8 @@ Only a capability that is `intended` and has executable checks is shown as prese
   "context": ["AGENTS.md"],
   "constraints": ["Never restart the production server."],
   "lanes": {
-    "claude": { "bin": "claude", "effort": "high", "fallback": "host" },
-    "codex": { "bin": "codex", "effort": "high" }
+    "claude": { "effort": "high", "fallback": "host" },
+    "codex": { "effort": "high" }
   },
   "budget": {
     "maxAgents": 8, "maxParallel": 2, "agentMinutes": 30, "totalMinutes": 150,
@@ -191,7 +192,7 @@ Version 0.1 includes `plan`, the first browser pass of `verify`, `preserve` and 
 
 Next:
 - **The files an agent read in the cache key**, so that editing them reruns the steps that read them.
-- **Sign-in checks that refuse an API-key login**, and Claude's reads logged so that its blind steps are checked too.
+- **Claude's reads logged**, so that its blind steps are checked too.
 - **Running `hunt`'s witnesses:** a step that executes each surviving finding's failing test or browser steps and keeps the result. Today the witness is only read by a skeptic.
 - **Guards in code, for both models:** no writes outside the step's worktree, a scope check of every diff, and no `reset --hard`, `clean` or `branch -D`.
 - **`implement`, `repair` and `ship`:** a failing test first and the smallest change, then a pull request built from the receipts.

@@ -15,8 +15,16 @@ export const BILLED_ROUTES = [
   'CODEX_API_KEY',
   'AZURE_OPENAI_API_KEY',
 ];
-const CREDENTIALS = ['GH_TOKEN', 'GITHUB_TOKEN'];
-const NESTED_KEYS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'];
+// What the command lines need to start, find their own sign-in and reach the network. Nothing else is passed on.
+const PASSED = new Set([
+  'PATH', 'PATHEXT', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'LANGUAGE', 'TZ', 'TMPDIR', 'TEMP', 'TMP',
+  'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'OS', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH',
+  'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'ALLUSERSPROFILE', 'PUBLIC', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432',
+  'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', '__CF_USER_TEXT_ENCODING',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
+  'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'CLAUDE_CODE_GIT_BASH_PATH',
+]);
 
 export const iso = () => new Date().toISOString();
 
@@ -43,9 +51,19 @@ export function newId(workflow, now = new Date()) {
   return `${stamp}-${workflow}-${randomBytes(2).toString('hex')}`;
 }
 
-export function scrubEnv(env = process.env) {
-  const drop = new Set([...BILLED_ROUTES, ...CREDENTIALS, ...NESTED_KEYS]);
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !drop.has(key.toUpperCase())));
+// `extra` names variables the owner's profile adds. A billed route is never passed, even when named.
+export function scrubEnv(env = process.env, extra = []) {
+  const pass = new Set([...PASSED, ...extra.map((name) => name.toUpperCase())]);
+  for (const name of BILLED_ROUTES) pass.delete(name);
+  return Object.fromEntries(Object.entries(env).filter(([key]) => pass.has(key.toUpperCase()) || /^LC_/i.test(key)));
+}
+
+// The owner's profile may add arguments, but never one that lifts a sandbox or a permission check.
+export function ownArgs(config = {}) {
+  const args = config.binArgs ?? [];
+  const bad = args.find((arg) => /dangerously|bypass|yolo|danger-full-access/i.test(arg));
+  if (bad) throw new Error(`binArgs may not include ${bad}.`);
+  return args;
 }
 
 function sleepSync(ms) {

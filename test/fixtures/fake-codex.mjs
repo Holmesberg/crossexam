@@ -3,12 +3,13 @@ import { huntAnswer } from './hunt-answers.mjs';
 
 const args = process.argv.slice(2);
 if (!args.length) process.exit(0); // node --test loads every file under test/
+if (process.env.FAKE_CALLS) fs.appendFileSync(process.env.FAKE_CALLS, `codex ${args[0]}\n`);
 if (args[0] === 'login') {
   if (process.env.FAKE_CODEX_SIGNED_OUT) {
     console.error('Not logged in');
     process.exit(1);
   }
-  console.log('Logged in using ChatGPT');
+  console.log(`Logged in using ${process.env.FAKE_AUTH ?? 'ChatGPT'}`);
   process.exit(0);
 }
 const prompt = fs.readFileSync(0, 'utf8');

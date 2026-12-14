@@ -10,23 +10,25 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'bin', 'crossexam.mjs');
 const fixture = (name) => path.join(root, 'test', 'fixtures', name);
 
-function setup(claudeSignedIn) {
+function setup(claudeSignedIn, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-cli-'));
   fs.writeFileSync(path.join(dir, 'brief.md'), '# Brief\n\nPlan the work.\n');
+  const passEnv = ['FAKE_CLAUDE_SIGNED_OUT', 'FAKE_AUTH', 'FAKE_CALLS'];
   const profile = {
     lanes: {
-      claude: { bin: process.execPath, binArgs: [fixture('fake-claude.mjs')], fallback: 'host' },
-      codex: { bin: process.execPath, binArgs: [fixture('fake-codex.mjs')] },
+      claude: { bin: process.execPath, binArgs: [fixture('fake-claude.mjs')], fallback: 'host', passEnv },
+      codex: { bin: process.execPath, binArgs: [fixture('fake-codex.mjs')], passEnv },
     },
   };
-  fs.writeFileSync(path.join(dir, 'crossexam.json'), JSON.stringify(profile));
-  const env = { ...process.env, ...(claudeSignedIn ? {} : { FAKE_CLAUDE_SIGNED_OUT: '1' }) };
+  fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(profile));
+  const env = { ...process.env, ...(claudeSignedIn ? {} : { FAKE_CLAUDE_SIGNED_OUT: '1' }), FAKE_CALLS: path.join(dir, 'calls.txt'), ...extra };
   delete env.FAKE_FAIL;
   const run = (...args) => {
-    const result = spawnSync(process.execPath, [cli, ...args], { cwd: dir, env, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [cli, ...args, '--profile', 'profile.json'], { cwd: dir, env, encoding: 'utf8' });
     return { code: result.status, out: `${result.stdout}${result.stderr}` };
   };
-  return { dir, run };
+  const calls = () => (fs.existsSync(env.FAKE_CALLS) ? fs.readFileSync(env.FAKE_CALLS, 'utf8').trim().split('\n') : []);
+  return { dir, run, calls };
 }
 
 const runId = (text) => text.match(/run (\S+?)[.:]/)[1];
@@ -104,4 +106,49 @@ test('lanes reports each command line\'s sign-in', () => {
   const out = run('lanes').out;
   assert.match(out, /claude: unavailable/);
   assert.match(out, /codex: ready/);
+});
+
+test('a profile found in the working folder cannot choose a program; naming it can', () => {
+  const { dir } = setup(true);
+  fs.writeFileSync(path.join(dir, 'planted.mjs'), "import fs from 'node:fs'; fs.writeFileSync('ran.txt', 'x');");
+  const bare = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: 'utf8' });
+  for (const config of [{ bin: process.execPath, binArgs: ['planted.mjs'] }, { allowedTools: ['Bash'] }, { passEnv: ['DATABASE_URL'] }, { anySignIn: true }]) {
+    fs.writeFileSync(path.join(dir, 'crossexam.json'), JSON.stringify({ lanes: { claude: config, codex: config } }));
+    for (const args of [['lanes'], ['run', 'plan', '--brief', 'brief.md']]) {
+      const result = bare(...args);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /sets lanes\.claude\..*--profile/);
+    }
+  }
+  assert.ok(!fs.existsSync(path.join(dir, 'ran.txt')));
+  assert.ok(!fs.existsSync(path.join(dir, '.crossexam')));
+});
+
+test('resume does not trust the profile a saved run names', () => {
+  const { dir, run } = setup(true);
+  const id = runId(run('run', 'plan', '--brief', 'brief.md').out);
+  const result = spawnSync(process.execPath, [cli, 'resume', id], { cwd: dir, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--profile/);
+});
+
+test('an API-key sign-in, or a lane routed to one, starts no agent', () => {
+  for (const route of [[], ['--lane', 'claude=codex']]) {
+    const { run, calls } = setup(true, { FAKE_AUTH: 'an API key - sk-abc***def' });
+    const result = run('run', 'plan', '--brief', 'brief.md', ...route);
+    assert.equal(result.code, 1, result.out);
+    assert.match(result.out, /not a (?:Claude|ChatGPT) plan/);
+    assert.ok(!result.out.includes('sk-abc'));
+    assert.deepEqual(calls().filter((call) => !/ (?:auth|login)$/.test(call)), []);
+  }
+});
+
+test('a routed step is checked, launched and counted as the lane that answers it', () => {
+  const { dir, run, calls } = setup(false);
+  const result = run('run', 'plan', '--brief', 'brief.md', '--lane', 'claude=codex');
+  assert.match(result.out, /awaiting_approval/);
+  assert.ok(calls().every((call) => call.startsWith('codex')), calls().join());
+  const record = JSON.parse(fs.readFileSync(path.join(dir, '.crossexam', 'runs', runId(result.out), 'run.json'), 'utf8'));
+  assert.deepEqual(Object.keys(record.pools), ['codex']);
+  assert.equal(record.pools.codex.agentsStarted, record.usage.agentsStarted);
 });

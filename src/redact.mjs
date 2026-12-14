@@ -1,3 +1,27 @@
+const SECRET_KEY = /(?:password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|authorization|cookie)$/i;
+
+const redactValue = (value, key) => {
+  if (typeof value === 'string') return SECRET_KEY.test(key ?? '') ? '[redacted]' : redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, key));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, redactValue(item, name)]));
+  return value;
+};
+
+// Command lines log one JSON event per line, with quotes inside strings escaped, so each string is cleaned on its own.
+export function redactLog(text) {
+  const lines = String(text ?? '').split('\n');
+  const parsed = lines.map((line) => {
+    try {
+      const value = JSON.parse(line);
+      return value && typeof value === 'object' ? JSON.stringify(redactValue(value)) : null;
+    } catch {
+      return null;
+    }
+  });
+  if (parsed.every((line) => line === null)) return redact(text);
+  return lines.map((line, index) => parsed[index] ?? redact(line)).join('\n');
+}
+
 export function redact(text, secrets = []) {
   let clean = String(text ?? '');
   for (const secret of secrets.filter(Boolean)) clean = clean.replaceAll(secret, '[redacted]');

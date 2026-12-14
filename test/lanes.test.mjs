@@ -8,10 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { claudeArgs, claudeLane } from '../src/lanes/claude.mjs';
 import { codexArgs, codexLane } from '../src/lanes/codex.mjs';
 import { CRITIQUE_SCHEMA } from '../src/workflows/plan.mjs';
+import { redactLog } from '../src/redact.mjs';
 import { findBin } from '../src/util.mjs';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
-const fake = (name) => ({ bin: process.execPath, binArgs: [path.join(fixtures, name)] });
+const fake = (name) => ({ bin: process.execPath, binArgs: [path.join(fixtures, name)], passEnv: ['FAKE_FAIL', 'FAKE_CLAUDE_SIGNED_OUT', 'FAKE_CODEX_SIGNED_OUT', 'FAKE_LIMIT_CLAUDE', 'FAKE_LIMIT_CODEX', 'FAKE_HUNT', 'FAKE_SKEPTIC', 'FAKE_AUTH'] });
 const stepDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-step-'));
 
 function withEnv(values, body) {
@@ -119,4 +120,51 @@ test('codex is found in the Windows desktop app folder when it is not on PATH, n
   }
   assert.equal(findBin('codex', { PATH: '', LOCALAPPDATA: local }), path.join(local, 'OpenAI', 'Codex', 'bin', 'new', 'codex.exe'));
   assert.equal(findBin('claude', { PATH: '', LOCALAPPDATA: local }), null);
+});
+
+test('claude loads only the owner\'s settings, so a target repository cannot add hooks', () => {
+  const args = claudeArgs({ sandbox: 'read-only' });
+  assert.equal(args[args.indexOf('--setting-sources') + 1], 'user');
+});
+
+test('agents get only the variables they need, and the owner can add one by name', async () => {
+  await withEnv({ DATABASE_URL: 'postgres://u:hunter2@db/x', NODE_OPTIONS: '', EXTRA_NAME: 'x', ANTHROPIC_API_KEY: 'k' }, async () => {
+    const seen = async (passEnv) => {
+      const config = { ...fake('fake-claude.mjs'), passEnv };
+      const result = await claudeLane().run({ prompt: 'x', sandbox: 'read-only', cwd: process.cwd(), addDirs: [], config, stepDir: stepDir(), timeoutMs: 30000 });
+      return JSON.parse(result.text.replace(/^draft /, '')).env.map((name) => name.toUpperCase());
+    };
+    const plain = await seen([]);
+    for (const name of ['DATABASE_URL', 'NODE_OPTIONS', 'EXTRA_NAME', 'ANTHROPIC_API_KEY']) assert.ok(!plain.includes(name), name);
+    assert.ok(plain.includes('PATH'));
+    const named = await seen(['EXTRA_NAME', 'ANTHROPIC_API_KEY']);
+    assert.ok(named.includes('EXTRA_NAME'));
+    assert.ok(!named.includes('ANTHROPIC_API_KEY'));
+  });
+});
+
+test('binArgs cannot lift a sandbox', () => {
+  for (const arg of ['--dangerously-skip-permissions', '--dangerously-bypass-approvals-and-sandbox', '--yolo']) {
+    assert.throws(() => claudeArgs({ sandbox: 'read-only', config: { binArgs: [arg] } }), /may not include/);
+    assert.throws(() => codexArgs({ sandbox: 'read-only', cwd: '.', lastMessageFile: 'x', config: { binArgs: [arg] } }), /may not include/);
+  }
+});
+
+test('only a plan sign-in is accepted unless the owner says otherwise', async () => {
+  for (const [lane, name] of [[claudeLane(), 'fake-claude.mjs'], [codexLane(), 'fake-codex.mjs']]) {
+    assert.equal((await lane.available(fake(name))).ok, true);
+    await withEnv({ FAKE_AUTH: 'an API key' }, async () => {
+      assert.equal((await lane.available(fake(name))).ok, false);
+      assert.equal((await lane.available({ ...fake(name), anySignIn: true })).ok, true);
+    });
+  }
+  const liar = { bin: process.execPath, binArgs: ['-e', "console.log('Not logged in')", '--'] };
+  assert.equal((await codexLane().available(liar)).ok, false);
+});
+
+test('logs lose secrets, even inside escaped JSON, and stay readable', () => {
+  const event = { type: 'item.completed', usage: { input_tokens: 7 }, item: { text: 'set "apiKey": "hunter2" and postgres://u:hunter2@db/x', password: 'hunter2' } };
+  const log = redactLog(`${JSON.stringify(event)}\nplain token=hunter2\n`);
+  assert.ok(!log.includes('hunter2'), log);
+  assert.equal(JSON.parse(log.split('\n')[0]).usage.input_tokens, 7);
 });

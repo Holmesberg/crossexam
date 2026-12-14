@@ -1,12 +1,14 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { findBin, parseJsonLoose, runProcess, scrubEnv, writeJson, writeText } from '../util.mjs';
+import { redact, redactLog } from '../redact.mjs';
+import { findBin, ownArgs, parseJsonLoose, runProcess, scrubEnv, writeJson, writeText } from '../util.mjs';
 
 const SANDBOXES = new Set(['read-only', 'workspace-write']);
 
 export function codexArgs({ schemaFile, sandbox, cwd, addDirs = [], config = {}, lastMessageFile }) {
   if (!SANDBOXES.has(sandbox)) throw new Error(`The codex lane refuses sandbox "${sandbox}".`);
-  const args = [...(config.binArgs ?? []), 'exec', '--json', '--color', 'never', '-s', sandbox, '-C', cwd, '-o', lastMessageFile];
+  const args = [...ownArgs(config), 'exec', '--json', '--color', 'never', '-s', sandbox, '-C', cwd, '-o', lastMessageFile];
   if (config.model) args.push('-m', config.model);
   if (config.effort) args.push('-c', `model_reasoning_effort="${config.effort}"`);
   if (sandbox === 'workspace-write') for (const directory of addDirs) args.push('--add-dir', directory);
@@ -61,9 +63,14 @@ export function codexLane() {
     async available(config = {}) {
       const executable = bin(config);
       if (!executable) return { ok: false, detail: 'codex was not found; set lanes.codex.bin or CROSSEXAM_CODEX_BIN' };
-      const result = await runProcess({ bin: executable, args: [...(config.binArgs ?? []), 'login', 'status'], env: scrubEnv(), timeoutMs: 30000 });
+      const result = await runProcess({ bin: executable, args: [...ownArgs(config), 'login', 'status'], cwd: os.homedir(), env: scrubEnv(process.env, config.passEnv), timeoutMs: 30000 });
       const text = `${result.stdout}\n${result.stderr}`.trim();
-      if (result.code === 0 && /logged in/i.test(text)) return { ok: true, detail: text.split('\n')[0].replace(/\S+@\S+/g, '<email>') };
+      const line = text.split('\n').find((item) => /^\s*logged in/i.test(item));
+      if (result.code === 0 && line) {
+        const detail = redact(line.trim()).replace(/\s-\s.*$/, '');
+        if (/^logged in using chatgpt\b/i.test(detail) || config.anySignIn === true) return { ok: true, detail };
+        return { ok: false, detail: `${detail}, not a ChatGPT plan, so its use may be billed; run \`codex login\`, or set lanes.codex.anySignIn` };
+      }
       return { ok: false, detail: 'not signed in; run `codex login`' };
     },
     async run({ prompt, schema, sandbox, cwd, addDirs, config, stepDir, timeoutMs }) {
@@ -72,12 +79,13 @@ export function codexLane() {
       fs.rmSync(lastMessageFile, { force: true });
       const schemaFile = schema ? writeJson(path.join(stepDir, 'schema.json'), schema) : undefined;
       const args = codexArgs({ schemaFile, sandbox, cwd, addDirs, config, lastMessageFile });
-      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(), input: prompt, timeoutMs });
-      writeText(path.join(stepDir, 'stdout.txt'), result.stdout);
-      writeText(path.join(stepDir, 'stderr.txt'), result.stderr);
+      const result = await runProcess({ bin: bin(config), args, cwd, env: scrubEnv(process.env, config.passEnv), input: prompt, timeoutMs });
+      writeText(path.join(stepDir, 'stdout.txt'), redactLog(result.stdout));
+      writeText(path.join(stepDir, 'stderr.txt'), redact(result.stderr));
+      const lastMessage = fs.existsSync(lastMessageFile) ? fs.readFileSync(lastMessageFile, 'utf8').trim() : '';
+      fs.rmSync(lastMessageFile, { force: true }); // output.md keeps the answer
       const meta = { exitCode: result.code, timedOut: result.timedOut, durationMs: result.durationMs };
       if (result.timedOut) return { ok: false, error: `timed out after ${Math.round(timeoutMs / 60000)} minutes`, meta };
-      const lastMessage = fs.existsSync(lastMessageFile) ? fs.readFileSync(lastMessageFile, 'utf8').trim() : '';
       const parsed = parseCodex(result.stdout, lastMessage, schema);
       if (parsed.ok && result.code !== 0) return { ok: false, error: `exit ${result.code}: ${result.stderr.slice(0, 400)}`, usage: parsed.usage, session: parsed.session, meta };
       if (!parsed.ok && result.code !== 0 && !parsed.session) parsed.error = `exit ${result.code}: ${(result.error ?? result.stderr).slice(0, 400)}`;

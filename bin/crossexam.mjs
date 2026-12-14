@@ -7,6 +7,7 @@ import { coverageReport, loadManifest, renderCoverage } from '../src/capabilitie
 import { execute } from '../src/engine.mjs';
 import { changedGateFiles, gateHashes } from '../src/gates.mjs';
 import { createLanes } from '../src/lanes/index.mjs';
+import { loadProfile } from '../src/profile.mjs';
 import { renderReport, writeReport } from '../src/report.mjs';
 import { appendEvent, createRun, listRuns, loadRun, runDir, saveRun } from '../src/store.mjs';
 import { iso, readJson } from '../src/util.mjs';
@@ -98,11 +99,20 @@ function approverName() {
   }
 }
 
-function loadProfile(file) {
-  const candidate = file ?? (fs.existsSync('crossexam.json') ? 'crossexam.json' : null);
-  if (!candidate) return { file: null, profile: {} };
-  const resolved = path.resolve(candidate);
-  return { file: resolved, profile: readJson(resolved) };
+function profileFor(named) {
+  try {
+    return loadProfile(named);
+  } catch (error) {
+    return fail(error.message);
+  }
+}
+
+function savedProfile(file) {
+  try {
+    return loadProfile(undefined, path.dirname(file), path.basename(file));
+  } catch (error) {
+    return fail(error.message);
+  }
 }
 
 function routes(pairs = []) {
@@ -147,7 +157,7 @@ switch (command) {
   case 'run': {
     const name = rest[0];
     if (!workflows[name]) fail(`Unknown workflow "${name}". Workflows: ${Object.keys(workflows).join(', ')}.`);
-    const { file, profile } = loadProfile(options.profile);
+    const { file, profile } = profileFor(options.profile);
     if (options.synthesizer && !['claude', 'codex'].includes(options.synthesizer)) fail('--synthesizer is claude or codex.');
     if (name === 'verify' || name === 'preserve') {
       if (name === 'verify' && (!options.repo || !options.candidate || !options.journey)) fail('Verify needs --repo, --candidate and --journey.');
@@ -195,7 +205,8 @@ switch (command) {
       console.log(`Run ${run.id} waits for approval of gate ${run.pause?.gate}. Rechecking the steps before it: only those whose inputs changed run again.`);
     }
     if (options.lane) run.spec.laneOverrides = { ...run.spec.laneOverrides, ...routes(options.lane) };
-    const { file, profile } = loadProfile(options.profile ?? run.spec.profileFile ?? undefined);
+    // A saved run can come with a repository too, so the profile it names is trusted only when named again here.
+    const { file, profile } = options.profile || !run.spec.profileFile ? profileFor(options.profile) : savedProfile(run.spec.profileFile);
     if (fresh) run.spec.profileFile = file;
     await go(run, profile);
     break;
@@ -276,7 +287,7 @@ switch (command) {
     break;
   }
   case 'lanes': {
-    const { profile } = loadProfile(options.profile);
+    const { profile } = profileFor(options.profile);
     const lanes = createLanes();
     for (const name of ['claude', 'codex']) {
       const status = await lanes[name].available(profile.lanes?.[name] ?? {});

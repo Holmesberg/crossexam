@@ -3,8 +3,9 @@ import { huntAnswer } from './hunt-answers.mjs';
 
 const args = process.argv.slice(2);
 if (!args.length) process.exit(0); // node --test loads every file under test/
+if (process.env.FAKE_CALLS) fs.appendFileSync(process.env.FAKE_CALLS, `claude ${args[0]}\n`);
 if (args[0] === 'auth') {
-  console.log(JSON.stringify({ loggedIn: process.env.FAKE_CLAUDE_SIGNED_OUT ? false : true, authMethod: 'claude.ai' }));
+  console.log(JSON.stringify({ loggedIn: process.env.FAKE_CLAUDE_SIGNED_OUT ? false : true, authMethod: process.env.FAKE_AUTH ?? 'claude.ai' }));
   process.exit(0);
 }
 const prompt = fs.readFileSync(0, 'utf8');
@@ -20,7 +21,7 @@ const schema = args.includes('--json-schema');
 const usage = { input_tokens: 100, cache_creation_input_tokens: 10, cache_read_input_tokens: 50, output_tokens: 20 };
 const required = schema ? JSON.parse(args[args.indexOf('--json-schema') + 1]).required : [];
 const hunt = schema ? huntAnswer(required, prompt) : undefined;
-const seen = { prompt: prompt.length, billedKey: Boolean(process.env.ANTHROPIC_API_KEY), args };
+const seen = { prompt: prompt.length, billedKey: Boolean(process.env.ANTHROPIC_API_KEY), args, env: Object.keys(process.env) };
 console.log(
   JSON.stringify({
     type: 'result',
