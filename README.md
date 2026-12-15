@@ -246,7 +246,7 @@ Read `preservation.md` for the verdict and `preservation.json` for each test. Ch
 | A refactor that breaks a tested behavior by accident | Yes |
 | Tests weakened, renamed or deleted along with the code | Yes: the candidate's copies are ignored, and the changed files are listed |
 | A crash while loading, a process killed for memory, an early exit | Yes: it goes to review |
-| A difference that comes and goes | Yes: every file with a difference runs twice more on both sides, and changing results are reported as flaky |
+| A difference that comes and goes | Partly: a file with a regressed, fixed or missing test, or a crash, runs twice more on both sides, and changing results are reported as flaky. A new or skipped test isn't rerun |
 | Network access, or writes outside the container's scratch space | Blocked |
 | A behavior that no frozen test covers | **No** |
 | Code written to fool the test tools, for example by replacing `assert.equal` | **No** |
