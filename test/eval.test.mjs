@@ -1,3 +1,4 @@
+import { plan, prepare, auditTrial } from '../src/eval/study.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,7 +10,7 @@ import { demo } from '../examples/eval-demo/demo.mjs';
 import { evaluate, packet } from '../src/eval/files.mjs';
 import { calibrate, makePacket, score } from '../src/eval/score.mjs';
 import { summarize } from '../src/eval/history.mjs';
-import { readJson, writeJson } from '../src/util.mjs';
+import { readJson, writeJson, sha256, stable } from '../src/util.mjs';
 import { parseClaude } from '../src/lanes/claude.mjs';
 import { parseCodex } from '../src/lanes/codex.mjs';
 
@@ -184,4 +185,93 @@ test('task, plan and hunt work through the CLI with fake lanes and immutable sna
 test('absent token telemetry cannot look like free work', () => {
   assert.equal(parseClaude('{"subtype":"success","result":"x","usage":{}}').usage,undefined);
   assert.equal(parseCodex('{"type":"turn.completed"}','x').usage,undefined);
+});
+
+test('later repeated claims, verified recoveries and discoveries outside the key stay separate', () => {
+  const p = sample();
+  const [a,b,c,d,e] = p.grade.labels;
+  const proof = { verified: true, receipt: 'Oracle result 5' };
+  Object.assign(a, { cause: 'incorrect' });
+  Object.assign(b, proof, { cause: 'correct' });
+  Object.assign(c, proof, { cause: 'correct' });
+  Object.assign(d, proof, { verdict: 'additional', mechanism: 'extra' });
+  e.reason = 'ambiguous';
+  const passes = [{ lane: 'x', ids: ['a'] }, { lane: 'y', ids: ['b','c','d','e'], round: 1, elapsedMs: 40 }];
+  const get = () => score(p, p.grade, { ...selection, passes });
+  const r = get();
+  assert.deepEqual(r.investigation.recovered, ['D2']);
+  assert.deepEqual(r.investigation.newlyVerifiedDiscoveries, ['D2','+extra']);
+  assert.deepEqual(r.investigation.common, ['D1']);
+  assert.equal(r.investigation.firstVerifiedReportMs, 40);
+  assert.equal(r.investigation.causeAccuracy, 2/3);
+  assert.equal(r.investigation.ambiguous, 1);
+  assert.equal(r.raw.recall, 1);
+  assert.deepEqual(r.verifiedLost, ['D1','D2']);
+  delete b.receipt;
+  assert.throws(get, /independent evidence/);
+});
+
+test('the explorer embeds exactly the published data and supports offline use', () => {
+  const html = fs.readFileSync(path.join(root,'benchmarks/index.html'),'utf8');
+  const json = html.split('<script id="data" type="application/json">')[1].split('</script>')[0];
+  assert.deepEqual(JSON.parse(json), readJson(path.join(root,'benchmarks/pilot.json')));
+  assert.doesNotMatch(html, /https?:|fetch\(/);
+});
+
+test('study allocation is reproducible, strips labels and rejects drift before dispatch and scoring', () => {
+  const hash = '1'.repeat(64);
+  const pin = { cli: '1.4.2', effort: 'high' };
+  const models = { codex: { ...pin, id: 'left' }, claude: { ...pin, id: 'right' } };
+  const request = { seed: 'pilot', cases: [{ id:'one', snapshot:hash, answer: 'hidden' }], repetitions: 4, objective: hash, models };
+  const chart = plan(request);
+  assert.equal(chart.rows.length, 40);
+  assert.deepEqual(chart, plan(request));
+  assert.notDeepEqual(chart.rows, plan({ ...request, seed: 'other' }).rows);
+  assert.doesNotMatch(JSON.stringify(chart), /hidden/);
+  assert.equal(chart.rows.filter(r => r.arm === 'H' && r.inputs.lead === 'codex').length, 2);
+  const status = { subscription: true, overage: false, tools: hash, receipt: hash, efforts: ['high'] };
+  const evidence = { isolated: true, immutable: true, snapshot: hash, objective: hash, environment: hash, tools: hash,
+    budget: { agentMinutes: 1, totalMinutes: 2, maxAgents: 1 },
+    codex: { ...models.codex,...status }, claude: { ...models.claude,...status } };
+  const pos = chart.rows.findIndex(r => r.arm === 'A');
+  assert.throws(() => prepare(chart, pos), /isolation/);
+  for (const delta of [{ id: 'alias' },{ efforts: [] },{ overage: true },{ tools: null },{ subscription: false }]) {
+    assert.throws(() => prepare(chart, pos, { ...evidence, claude: { ...evidence.claude, ...delta } }), /lane/);
+  }
+  const spec = prepare(chart, pos, evidence);
+  const step = { lane: 'codex', wanted: 'codex', status: 'done', role: 'hunter', sandbox: 'read-only', model: 'left',
+    promptHash: hash, session: 'clean', durationMs: 4, usage: { input: 2, cachedInput: 1, output: 1 }, effort: 'high' };
+  const run = { workflow: 'hunt', state: 'done', snapshot: hash, spec, budget: spec.profile.budget, steps: { hunter: step } };
+  const receipts = { hunter: { ...pin, actualModel: 'left', prompt: hash, environment: hash, tools: hash, isolated: true } };
+  const audit = () => auditTrial(chart, pos, run, receipts, evidence);
+  assert.ok(audit().eligible);
+  receipts.hunter.actualModel = 'fallback';
+  assert.ok(!audit().eligible);
+  run.state = 'paused_budget';
+  assert.ok(audit().errors.includes('incomplete'));
+  chart.rows.reverse();
+  assert.throws(audit, /changed/);
+});
+
+test('paired controls reject partial proof, tampering, clean-to-clean passes and an empty wrong snapshot', () => {
+  const target = '8'.repeat(64), counterpart = '9'.repeat(64), probe = '7'.repeat(64);
+  const ref = { id: 'ref', target, protocol:'paired-v1', defects: [{ id: 'a', rubric:'expected', counterpart, probe }] };
+  const packet = makePacket(ref, { snapshot:target, claims: [{ id:'f' }] });
+  const proof = { packet: packet.grade.digest, claim: 'f', verdict: 'a', complete:true, before:'fail', after:'pass', counterpart, probe };
+  const label = packet.grade.labels[0];
+  Object.assign(label, { verdict:'a', evidence:'isolated test', proof, witness:'missing', cause:'correct', verified:true });
+  const run = () => score(packet, packet.grade, { retained:['f'] });
+  const sign = () => { label.receipt = sha256(stable(proof)); };
+  sign();
+  assert.equal(run().investigation.causalRecall,1);
+  proof.complete = false;
+  assert.throws(run,/receipt/);
+  sign();
+  assert.throws(run,/incomplete/);
+  proof.complete = true;
+  proof.before = 'pass';
+  sign();
+  assert.throws(run,/paired failure/);
+  const silent = makePacket(ref, { snapshot:counterpart, claims:[] });
+  assert.throws(() => score(silent, silent.grade, { retained:[] }), /snapshot/);
 });

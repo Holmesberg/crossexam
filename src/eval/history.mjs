@@ -2,7 +2,7 @@ import { check, key } from './score.mjs';
 import { stable } from '../util.mjs';
 
 const quality = ['recall', 'precision', 'requirements', 'reproducerValidity', 'reproducedRecall'];
-const metrics = [...quality, 'falsePositives', 'unknown', 'tokens', 'wallMs', 'activeMs'];
+const metrics = [...quality, 'falsePositives', 'unknown', 'causalRecall', 'causeAccuracy', 'verifiedDistinct', 'firstVerifiedReportMs', 'tokens', 'wallMs', 'activeMs'];
 
 function stats(values) {
   const known = values.filter(Number.isFinite);

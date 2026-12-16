@@ -16,8 +16,10 @@ function huntResult(dir, run) {
   const classifications = index(data.classifications, 'classification');
   const ids = new Map();
   const claims = [];
+  const timeline = new Map((data.communication?.events ?? []).map(event => [event.step, event.round]));
   const passes = new Map(Object.entries(run.steps).filter(([, step]) => step.role === 'hunter')
-    .map(([step, record]) => [step, { step, lane: record.lane, ids: [] }]));
+    .map(([step, record]) => [step, { step, lane: record.lane, ids: [], round: timeline.get(step) ?? 0,
+      elapsedMs: Date.parse(record.finishedAt) - Date.parse(run.createdAt) }]));
   for (const { id, title, claim, file, lines, mechanism, severity, witness } of raw.values()) {
     const label = 'f' + (claims.length + 1);
     ids.set(id, label);
@@ -30,7 +32,8 @@ function huntResult(dir, run) {
   const retained = data.surviving.filter(item => !item.planted).map(item => ids.get(item.id));
   const reviewed = ['scripted','critique'].includes(data.strategy);
   const supported = reviewed ? data.classifications.filter(r => r.assessment === 'supported').map(r => ids.get(r.id)) : null;
-  return { strategy: data.strategy, content: { claims }, selection: { retained, supported, passes: [...passes.values()] } };
+  return { strategy: data.strategy, content: { claims }, selection: { retained, supported,
+    pendingRequests: data.communication?.verification.length, stop: data.communication?.state, passes: [...passes.values()] } };
 }
 
 function textResult(dir, run) {
@@ -56,10 +59,14 @@ function usage(run) {
     else missing++;
   }
   check(Number.isSafeInteger(tokens), 'Token total out of range.');
+  const breakdown = attempts.every(({ usage: u }) => u && [u.input,u.output,u.cachedInput].every(n => Number.isSafeInteger(n) && n >= 0) &&
+    u.input >= u.cachedInput) ? attempts.reduce((sum, { usage: u }) => ({
+      cached: sum.cached + u.cachedInput, uncached: sum.uncached + u.input - u.cachedInput, output: sum.output + u.output,
+    }), { cached: 0, uncached: 0, output: 0 }) : null;
   const agents = [...new Set(steps.map(s => [s.lane, s.model || 'unspecified', s.effort || 'default', s.sandbox || 'unverified'].join('/')))].sort();
   const wallMs = Date.parse(run.updatedAt) - Date.parse(run.createdAt);
   check(Number.isFinite(wallMs) && wallMs >= 0 && Number.isFinite(run.elapsedMs) && run.elapsedMs >= 0, 'Invalid timing.');
-  return { agents, budget: run.budget, attempts: attempts.length,
+  return { agents, breakdown, budget: run.budget, attempts: attempts.length,
     tokens: missing ? null : tokens, knownTokens: tokens, missing, wallMs, activeMs: run.elapsedMs };
 }
 
@@ -109,6 +116,11 @@ export function evaluate(file) {
     } catch (error) {
       throw new Error('Sample ' + sample.id + ' — ' + error.message);
     }
+  }
+  for (const row of rows) {
+    if (!row.investigation) continue;
+    const { causalRecall, causeAccuracy, verifiedDistinct, firstVerifiedReportMs } = row.investigation;
+    Object.assign(row, { causalRecall, causeAccuracy, verifiedDistinct, firstVerifiedReportMs });
   }
   const observed = new Set(rows.map(row => row.case));
   check([...cases.keys()].every(id => observed.has(id)), 'A case has no observations.');
