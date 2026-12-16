@@ -14,6 +14,24 @@ import { parseClaude } from '../src/lanes/claude.mjs';
 import { parseCodex } from '../src/lanes/codex.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+
+test('published pilot separates partial reviews, deduplicates causes and counts cached input once', () => {
+  const result = spawnSync(process.execPath, [path.join(root, 'benchmarks/pilot.mjs'), '--json'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const { completedOnly, allDiscovery, trials, usage } = JSON.parse(result.stdout);
+  assert.deepEqual(completedOnly, {
+    reports: 88, verified: 65, uncertain: 22, false: 1, distinct: 41, codexOnly: 35, both: 2, claudeOnly: 4,
+  });
+  assert.equal(allDiscovery.reports, 110);
+  assert.equal(allDiscovery.distinct, 45);
+  const partial = trials.find(t => !t.complete);
+  assert.equal(partial.reviews.failed, 1);
+  assert.equal(partial.reviews.lostIfVetoed.length, 1);
+  assert.deepEqual(partial.controls, { hits: [2, 4], eligible: 8 });
+  assert.equal(usage.tokens, usage.uncached + usage.cached + usage.output);
+  assert.equal(usage.tokens, 55_644_061);
+});
+
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cross-eval-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

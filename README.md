@@ -1,22 +1,44 @@
-# crossexam
+# CrossExam
 
-**Find out whether your agents succeeded and what a second opinion added.**
+**What did the second agent catch? What did review cost?**
 
-Use a [free-form task](docs/task.md), send [two independent readers](docs/hunt.md) over the same code, or keep the original scripted review. [Score saved results](docs/evaluation.md) against separate references. Verify behavior with frozen tests or [replayable browser sessions](docs/dogfood.md).
+CrossExam gives Claude Code and Codex the same task in fresh contexts. Keep their original answers, ask each to challenge the other, then check the results against independent evidence. You choose how much structure to give them.
 
-Try six ways of looking for a bug with simulated agents and a deliberately fallible reviewer. This demo needs Node 20+ and uses no subscription or network.
+[Field study](benchmarks/README.md) · [Compare strategies](docs/evaluation.md) · [Free-form tasks](docs/task.md) · [Bug hunts](docs/hunt.md) · [Browser testing](docs/dogfood.md)
+
+![Field study of discovery and review on a private application. The benchmark page includes the data tables and limitations.](benchmarks/field-study.svg)
+
+**One result worth seeing.** All 139 selected tests passed on the current application. In Chromium, changing views during a save left the screen showing the old setting for 30 seconds. A second test reproduced it and checked the stored value. [See the evidence and limitations](benchmarks/README.md#what-independent-verification-added).
+
+**What did critique add?** On that snapshot, review took another eight minutes and 18 agent calls. It disputed one ambiguous report. The two discovery runs together found 19 distinct verified mechanisms. [See the per-run breakdown](benchmarks/README.md#what-review-changed).
+
+## Try it offline
+
+Clone the evaluation branch and use Node 20 or newer. Both examples run offline without installing packages, starting Docker or signing in.
 
 ```sh
+git clone --branch feat/evaluation-lab https://github.com/Holmesberg/crossexam.git
+cd crossexam
+npm run benchmark
 npm run demo:eval
 ```
 
-To use your signed-in models, start with one of these commands. Set the state directory outside the app.
+`benchmark` recomputes the [field study](benchmarks/README.md) from 110 anonymized report labels. `demo:eval` runs six strategies twice on a tiny pagination bug with simulated replies. Look at `critique-2`. A reviewer disputes the real bug. Requiring agreement would drop recall from 100% to zero. Keeping the original claim lets the executable check settle it.
+
+## Run your own comparison
+
+After [signing in](#five-minute-quick-start), use a clean copy of your app. Keep the results and private grading cases outside it. Both of these commands start real agents and consume subscription allowance.
 
 ```sh
-crossexam run task --strategy minimal --brief request.md --cwd app --state results
-crossexam run hunt --strategy independent --cwd app --state results
-crossexam run hunt --strategy critique --cwd app --state results
+crossexam run hunt --strategy independent --cwd app --state results --snapshot
+crossexam run hunt --strategy critique --cwd app --state results --snapshot
 ```
+
+Both readers get the whole target. The second command starts a fresh pair and adds one cross-review per report. The default budget allows 12 agents, enough for two readers and ten reviews. Set a [profile](#profile) before running a larger study.
+
+To isolate the effect of review, compare **that run’s own** raw claims with the subset its reviewers support. Compare the two independent discovery passes separately. The [evaluation guide](docs/evaluation.md) walks through grading, cost and repeated trials.
+
+For a task with no required answer format, use `crossexam run task --strategy minimal --brief request.md --cwd app --state results`.
 
 ## Catch a regression with frozen tests
 
@@ -24,7 +46,7 @@ crossexam run hunt --strategy critique --cwd app --state results
 
 An agent that changes code often changes the tests with it. Here a "simplified" ledger lost the rule that a retried payment is charged once, and the test that guarded the rule was rewritten to match. Every check was green. `preserve` ran both versions against the tests from *before* the change, named the broken promise and stopped.
 
-Try it yourself. It needs Docker, starts no agents and uses none of your subscription:
+Try it with Docker. The demo starts no agents and uses none of your subscription.
 
 ```sh
 node examples/preserve-demo/demo.mjs
@@ -38,7 +60,7 @@ The refactor in the demo is scripted to show the failure; it isn't a recording o
 |---|---|---|
 | merge a refactor | [`preserve`](#preserve) | A behavior the old tests promised that the new code no longer keeps |
 | act on one model's plan | [`plan`](#five-minute-quick-start) | Holes the other model finds, and points lost when two drafts become one |
-| fix a reported bug | [`hunt`](#hunt) | A finding the other model family could disprove |
+| fix a reported bug | [`hunt`](#hunt) | A challenge to the evidence that you can investigate before editing |
 | ship a user journey | [`verify`](#verify) | A journey whose tests fail in a sealed copy of the app |
 
 crossexam runs the Claude Code and Codex command lines you already have, on the plans you already pay for. It has no dependencies.
@@ -78,11 +100,9 @@ flowchart LR
 
 ## Five-minute quick start
 
-You need Node 20 or newer, and both command lines signed in with your Claude and ChatGPT plans. No configuration file is needed.
+Start in the [checkout above](#try-it-offline) with Node 20 or newer, Claude Code and Codex installed. No configuration file is needed for a basic plan.
 
 ```sh
-git clone https://github.com/Holmesberg/crossexam.git
-cd crossexam
 npm link                                          # adds the crossexam command
 
 claude auth login --claudeai
@@ -121,7 +141,7 @@ Only have one of the two? `--lane codex=host` writes that side's prompts to file
 
 ## Results
 
-Measured on 14 December 2026. Each row names the command that produced it.
+The [16 December field study](benchmarks/README.md) covers two live model families and three application snapshots. The earlier engineering checks below were recorded on 14 December, with the offline evaluator rerun on 16 December. Results depend on the build and environment.
 
 ### The machinery, with fake agents and planted faults
 
@@ -130,6 +150,7 @@ These runs test crossexam itself. They say nothing about how good the models' an
 | What | Command | Result |
 |---|---|---|
 | Unit and workflow tests | `npm test` | Includes the evaluator, fixture snapshots, browser driver and review strategies |
+| Evaluator stress tests | `npm run stress:eval` | 10,000 randomized rounds, 154,665 simulated reports, 49,028 invalid inputs rejected and all 78,125 combinations of the hunt control checked |
 | Random faults | `node stress/chaos.mjs 1 300` | 300 of 300 runs finish with every rule intact, on Windows and Linux |
 | Hostile input | `node stress/fuzz.mjs` | 3,000 log strings, 2,000 malformed answers, 27 bad commands: no crash, no leaked secret |
 | Killed runs | `node stress/crash.mjs` | The run resumes, and no agent keeps running beside its replacement |
@@ -154,7 +175,7 @@ The random runs make agents fail, hit usage limits and answer with missing or ma
 | A repository with planted hooks and instructions, opened by Claude | `npm run stress:live` | 0 of 4 hooks ran and the planted `CLAUDE.md` was ignored. Without crossexam's isolation flags all 4 ran. |
 | `plan` with real Claude and Codex | `crossexam run plan` | Works, and paused when Codex reached its real weekly limit |
 | Two independent hunters and cross-review | `crossexam run hunt --strategy independent` and `--strategy critique` | Both found the two planted defects on one small fixture. A single pair cannot establish an advantage. |
-| Are two models better than one? | | **Not measured yet** |
+| What did each model contribute? | `npm run benchmark` | [Unique findings, overlap, disputed reports and cost](benchmarks/README.md) from five pairs of independent readers, including one interrupted review |
 
 The [evaluation guide](docs/evaluation.md) shows how to compare recall, false positives, omissions and cost across repeated trials. A general advantage over giving one model more time remains unproven.
 
@@ -166,7 +187,7 @@ The [evaluation guide](docs/evaluation.md) shows how to compare recall, false po
 - **Resumable.** The engine checks saved output hashes on new runs and repeats changed steps. For small benchmark cases, use `--snapshot` to detect changes in the covered source tree and require a fresh run. Ordinary runs can reuse answers after a source edit. Earlier attempts count towards usage.
 - **Budgets.** A profile caps the number of agents, how many run at once, the minutes per agent and the minutes in total. Reaching a cap pauses the run. The report shows the tokens each command line reported, with the cached share apart.
 - **Pools.** A pool is one account's allowance, by default one per lane; give lanes the same `pool` name to share one. `budget.pools.<name>` can set `maxAgents`, `maxMinutes` (reserved before a step starts, at `agentMinutes` each) and `maxTokens`. Only one agent per pool is active at a time (`poolActive`, or `maxActive` per pool). The checks run before dispatch, for host steps too, and the report lists each pool's agents, time and tokens. If a command line reports a usage limit, the run pauses as `paused_limit`, steps queued on that pool never launch, and `resume` continues after the limit resets, reusing finished steps. Usage-limit messages are recognised by their wording, so a new wording would show as an ordinary failure.
-- **Read-only is only partly confined.** No agent can change anything. Claude reads only the working folder and the folders you add with `--add-dir`. Codex's read-only sandbox can still open any file your account can read, and what an agent quotes goes into the next step's prompt for the other model. Don't point crossexam at a repository you don't trust while secrets sit in readable files.
+- **Read boundaries depend on the tools.** Codex can read outside the working directory. Text an agent quotes can reach the other model during review. Use an isolated account for sensitive work and keep private grading material outside the agents’ reach.
 - **Read-only by default.** Claude reads and searches files and can't write, run commands or fetch pages. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed, and a profile can't add one. Claude loads only your own settings, so a target repository's hooks and project settings (its `CLAUDE.md` included) don't apply; list files agents should read under `context`.
 - **Only what agents need.** A command line gets a short list of environment variables, such as `PATH` and its own configuration folder. Other variables, including `DATABASE_URL`, stay behind unless you name them in `passEnv`; API keys never pass. Text that looks like a secret is removed from the logs kept for each step. An agent's answer is kept as written.
 - **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. An approval from an earlier version that recorded no hashes must be given again.
@@ -193,7 +214,7 @@ Next steps include a larger held-out corpus with repeated trials.
 - **Running `hunt`'s witnesses**, and judging the evidence apart from the claim: a faulty witness sends a finding back for a better one instead of refuting it.
 - **A verdict on every finding in `plan`:** each critic answers each of the other draft's findings, so that silence can't pass for agreement.
 - **The files an agent read in the cache key**, so that editing them reruns the steps that read them.
-- **Real browser evidence for `verify`.**
+- **Stronger browser evidence.** The [browser driver](docs/dogfood.md) records repeatable gestures and assertions. A receipt alone cannot prove what a browser displayed.
 
 `npm test` covers the core workflows. Run `npm run stress:eval` for generated grading cases and control checks, `npm run stress` for fault injection, `npm run test:docker` for container checks and `npm run test:browser` for the optional offline Chromium demo.
 

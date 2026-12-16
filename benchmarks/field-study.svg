@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 352" width="1000" height="352" role="img" aria-labelledby="title desc">
+  <title id="title">What did each reader contribute?</title>
+  <desc id="desc">Four completed hunts returned 88 reports. Independent evidence supported 65 of them, covering 41 distinct mechanisms. Codex alone found 35, both readers found 2, Claude alone found 4. A fifth hunt stopped during review and is excluded.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; fill: #f6f8fc }
+    .meta { font-family: 'Courier New', monospace; font-size: 15px; font-weight: 700; letter-spacing: 1.6px; fill: #9eb3cc }
+    .heading { font-size: 34px; font-weight: 700; letter-spacing: -0.8px }
+    .label { font-size: 19px; fill: #d6e1ed }
+    .count { font-size: 30px; font-weight: 700 }
+    .foot { font-size: 16px; fill: #b5c5da }
+  </style>
+  <defs>
+    <pattern id="codex" width="22" height="48" patternUnits="userSpaceOnUse" x="50">
+      <rect width="18" height="48" rx="4" fill="#63e2c8"/>
+    </pattern>
+    <pattern id="both" width="22" height="48" patternUnits="userSpaceOnUse" x="50">
+      <rect width="18" height="48" rx="4" fill="#edf2ff"/>
+    </pattern>
+    <pattern id="claude" width="22" height="48" patternUnits="userSpaceOnUse" x="50">
+      <rect width="18" height="48" rx="4" fill="#ffb581"/>
+    </pattern>
+  </defs>
+  <rect width="1000" height="352" rx="16" fill="#101c2d"/>
+  <text x="50" y="43" class="meta">FIELD STUDY / 01</text>
+  <text x="948" y="43" text-anchor="end" class="meta">4 COMPLETED HUNTS · 88 REPORTS</text>
+  <text x="49" y="98" class="heading">41 distinct failure mechanisms verified</text>
+  <g transform="translate(0 128)">
+    <rect x="50" width="770" height="48" fill="url(#codex)"/>
+    <rect x="820" width="44" height="48" fill="url(#both)"/>
+    <rect x="864" width="88" height="48" fill="url(#claude)"/>
+  </g>
+  <g transform="translate(50 216)">
+    <circle r="6" cx="6" cy="0" fill="#63e2c8"/>
+    <text class="count" x="25" y="10">35</text>
+    <text x="70" y="7" class="label">Codex only</text>
+    <circle r="6" cx="355" cy="0" fill="#edf2ff"/>
+    <text class="count" x="374" y="10">2</text>
+    <text x="402" y="7" class="label">Both readers</text>
+    <circle r="6" cx="727" cy="0" fill="#ffb581"/>
+    <text class="count" x="746" y="10">4</text>
+    <text x="774" y="7" class="label">Claude only</text>
+  </g>
+  <path stroke="#33455a" d="M50 260H948"/>
+  <text x="50" y="292" class="foot">Each mark represents one verified mechanism across the completed runs. Repeated reports count once.</text>
+  <text x="50" y="320" class="foot">The fifth hunt stopped during review. Its 22 reports are analyzed separately.</text>
+</svg>

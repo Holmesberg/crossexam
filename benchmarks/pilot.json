@@ -1,0 +1,226 @@
+{
+  "date": "2026-12-16",
+  "revision": "2d85abb",
+  "cases": [
+    {
+      "id": "A1",
+      "strategy": "independent",
+      "complete": true,
+      "wallMs": 454047,
+      "discovery": {
+        "calls": 2,
+        "input": 9700557,
+        "cached": 9370139,
+        "output": 49993
+      },
+      "review": {
+        "calls": 0,
+        "input": 0,
+        "cached": 0,
+        "output": 0
+      },
+      "reviewWallMs": 0,
+      "controls": 0,
+      "reports": [
+        ["claude", "uncertain", "M43", "none"],
+        ["claude", "uncertain", "M56", "none"],
+        ["claude", "uncertain", "M40", "none"],
+        ["codex", "verified", "M59", "none"],
+        ["codex", "verified", "M39", "none"],
+        ["codex", "verified", "M63", "none"],
+        ["codex", "uncertain", "M32", "none"],
+        ["codex", "verified", "M14", "none"],
+        ["codex", "verified", "M15", "none"],
+        ["codex", "verified", "M42", "none"],
+        ["codex", "verified", "M33", "none"],
+        ["codex", "verified", "M53", "none"],
+        ["codex", "verified", "M34", "none"],
+        ["codex", "verified", "M13", "none"],
+        ["codex", "verified", "M05", "none"],
+        ["codex", "verified", "M26", "none"],
+        ["codex", "verified", "M36", "none"]
+      ]
+    },
+    {
+      "id": "A2",
+      "strategy": "critique",
+      "complete": true,
+      "wallMs": 969033,
+      "discovery": {
+        "calls": 2,
+        "input": 12608590,
+        "cached": 12181782,
+        "output": 72275
+      },
+      "review": {
+        "calls": 18,
+        "input": 3599931,
+        "cached": 3090468,
+        "output": 47550
+      },
+      "reviewWallMs": 481554,
+      "controls": 0,
+      "reports": [
+        ["claude", "uncertain", "M43", "confirmed"],
+        ["claude", "uncertain", "M56", "confirmed"],
+        ["claude", "verified", "M44", "confirmed"],
+        ["codex", "verified", "M59", "confirmed"],
+        ["codex", "verified", "M39", "confirmed"],
+        ["codex", "verified", "M63", "confirmed"],
+        ["codex", "verified", "M14", "confirmed"],
+        ["codex", "verified", "M34", "confirmed"],
+        ["codex", "uncertain", "M10", "rejected"],
+        ["codex", "uncertain", "M09", "confirmed"],
+        ["codex", "verified", "M07", "confirmed"],
+        ["codex", "verified", "M42", "confirmed"],
+        ["codex", "verified", "M30", "confirmed"],
+        ["codex", "verified", "M06", "confirmed"],
+        ["codex", "verified", "M53", "confirmed"],
+        ["codex", "verified", "M28", "confirmed"],
+        ["codex", "verified", "M26", "confirmed"],
+        ["codex", "verified", "M58", "confirmed"]
+      ]
+    },
+    {
+      "id": "B1",
+      "strategy": "independent",
+      "complete": true,
+      "wallMs": 501684,
+      "discovery": {
+        "calls": 2,
+        "input": 8675812,
+        "cached": 8359479,
+        "output": 65616
+      },
+      "review": {
+        "calls": 0,
+        "input": 0,
+        "cached": 0,
+        "output": 0
+      },
+      "reviewWallMs": 0,
+      "controls": 8,
+      "reports": [
+        ["claude", "verified", "M28", "none"],
+        ["claude", "uncertain", "M38", "none"],
+        ["claude", "uncertain", "M43", "none"],
+        ["claude", "uncertain", "M40", "none"],
+        ["claude", "verified", "M46", "none"],
+        ["claude", "uncertain", "M49", "none"],
+        ["claude", "verified", "M60", "none"],
+        ["claude", "false", "M52", "none"],
+        ["claude", "uncertain", "M29", "none"],
+        ["codex", "verified", "M51", "none"],
+        ["codex", "verified", "M41+M48", "none", 2],
+        ["codex", "verified", "M39", "none"],
+        ["codex", "uncertain", "M23", "none"],
+        ["codex", "verified", "M42", "none"],
+        ["codex", "verified", "M33", "none"],
+        ["codex", "uncertain", "M11", "none"],
+        ["codex", "uncertain", "M12", "none"],
+        ["codex", "verified", "M53", "none"],
+        ["codex", "verified", "M34", "none"],
+        ["codex", "verified", "M26", "none"],
+        ["codex", "verified", "M16", "none"],
+        ["codex", "uncertain", "M47", "none"],
+        ["codex", "verified", "M18", "none"],
+        ["codex", "verified", "M17", "none"]
+      ]
+    },
+    {
+      "id": "B2",
+      "strategy": "critique",
+      "complete": false,
+      "wallMs": 862001,
+      "discovery": {
+        "calls": 2,
+        "input": 7377900,
+        "cached": 7077410,
+        "output": 50898
+      },
+      "review": {
+        "calls": 22,
+        "input": 4088759,
+        "cached": 3519453,
+        "output": 51547
+      },
+      "reviewWallMs": 469008,
+      "controls": 8,
+      "reports": [
+        ["claude", "verified", "M34", "confirmed"],
+        ["claude", "verified", "M61", "failed", 4],
+        ["claude", "verified", "M48", "confirmed", 2],
+        ["claude", "verified", "M60", "confirmed"],
+        ["claude", "uncertain", "M27", "confirmed"],
+        ["claude", "uncertain", "M56", "confirmed"],
+        ["codex", "verified", "M41+M48", "confirmed", 2],
+        ["codex", "verified", "M51", "confirmed"],
+        ["codex", "verified", "M22", "rejected"],
+        ["codex", "verified", "M64", "confirmed"],
+        ["codex", "verified", "M21", "confirmed"],
+        ["codex", "verified", "M42", "confirmed"],
+        ["codex", "verified", "M33", "confirmed"],
+        ["codex", "verified", "M53", "confirmed"],
+        ["codex", "verified", "M34", "confirmed"],
+        ["codex", "verified", "M57", "confirmed"],
+        ["codex", "verified", "M26", "confirmed"],
+        ["codex", "uncertain", "M61", "confirmed"],
+        ["codex", "verified", "M18", "confirmed"],
+        ["codex", "verified", "M19", "confirmed"],
+        ["codex", "verified", "M16", "confirmed"],
+        ["codex", "verified", "M02", "confirmed"]
+      ]
+    },
+    {
+      "id": "C1",
+      "strategy": "independent",
+      "complete": true,
+      "wallMs": 527729,
+      "discovery": {
+        "calls": 2,
+        "input": 9219378,
+        "cached": 8848120,
+        "output": 35255
+      },
+      "review": {
+        "calls": 0,
+        "input": 0,
+        "cached": 0,
+        "output": 0
+      },
+      "reviewWallMs": 0,
+      "controls": 0,
+      "reports": [
+        ["claude", "uncertain", "M56", "none"],
+        ["claude", "verified", "M35", "none"],
+        ["claude", "verified", "M54", "none"],
+        ["claude", "uncertain", "M25", "none"],
+        ["claude", "uncertain", "M55", "none"],
+        ["codex", "verified", "M03", "none"],
+        ["codex", "verified", "M36", "none"],
+        ["codex", "verified", "M08", "none"],
+        ["codex", "verified", "M04", "none"],
+        ["codex", "verified", "M50", "none"],
+        ["codex", "verified", "M20", "none"],
+        ["codex", "uncertain", "M62", "none"],
+        ["codex", "verified", "M30", "none"],
+        ["codex", "verified", "M42", "none"],
+        ["codex", "verified", "M33", "none"],
+        ["codex", "verified", "M37", "none"],
+        ["codex", "verified", "M16", "none"],
+        ["codex", "verified", "M13", "none"],
+        ["codex", "verified", "M45", "none"],
+        ["codex", "verified", "M57", "none"],
+        ["codex", "verified", "M19", "none"],
+        ["codex", "verified", "M26", "none"],
+        ["codex", "verified", "M01", "none"],
+        ["codex", "uncertain", "M31", "none"],
+        ["codex", "verified", "M53", "none"],
+        ["codex", "verified", "M34", "none"],
+        ["codex", "verified", "M46", "none"],
+        ["codex", "verified", "M02", "none"],
+        ["codex", "verified", "M24", "none"]
+      ]
+    }
+  ]
+}
