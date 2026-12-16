@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +24,7 @@ const regression = { 'app/src/value.mjs': 'export default 2;' };
 const build = { command: ['node', 'src/build.mjs'], output: 'dist' };
 
 function setup(t, edits = {}, options = {}, mode = 'normal') {
-  fs.mkdirSync('.crossexam', { recursive: true });
-  const root = fs.mkdtempSync(path.resolve('.crossexam/preserve-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-preserve-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
   const state = path.join(root, 'state');

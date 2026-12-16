@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -15,8 +16,7 @@ import verify from '../src/workflows/verify.mjs';
 const fixture = fileURLToPath(new URL('./fixtures/fake-docker.mjs', import.meta.url));
 
 function setup(t) {
-  fs.mkdirSync('.crossexam', { recursive: true });
-  const root = fs.mkdtempSync(path.resolve('.crossexam/verify-test-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'crossexam-verify-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
   const state = path.join(root, 'state');
