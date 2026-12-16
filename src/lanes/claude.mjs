@@ -64,8 +64,9 @@ export function claudeLane() {
       writeText(path.join(stepDir, 'stdout.txt'), redactLog(result.stdout));
       writeText(path.join(stepDir, 'stderr.txt'), redact(result.stderr));
       const meta = { exitCode: result.code, timedOut: result.timedOut, durationMs: result.durationMs };
-      if (result.timedOut) return { ok: false, error: `timed out after ${Math.round(timeoutMs / 60000)} minutes`, meta };
       const parsed = parseClaude(result.stdout, schema);
+      if (result.timedOut) return { ok: false, error: `timed out after ${Math.round(timeoutMs / 60000)} minutes`, usage: parsed.usage, session: parsed.session, meta };
+      if (parsed.ok && result.code !== 0) return { ok: false, error: `exit ${result.code}`, usage: parsed.usage, session: parsed.session, meta };
       if (!parsed.ok && result.code !== 0 && parsed.error === 'no JSON result on stdout') {
         parsed.error = `exit ${result.code}: ${(result.error ?? result.stderr).slice(0, 400)}`;
       }

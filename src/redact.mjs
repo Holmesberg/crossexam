@@ -1,6 +1,8 @@
 const SECRET_KEY = /(?:password|passwd|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|authorization|cookie)$/i;
 
 const redactValue = (value, key, depth = 0) => {
+  if (/^(?:reasoning|thinking|redacted_thinking)$/.test(key)) return '[omitted]';
+  if (/^(?:reasoning|thinking|redacted_thinking)(?:_|$)/.test(value?.type)) return { type: value.type, omitted: true };
   if (typeof value === 'string') {
     if (SECRET_KEY.test(key ?? '')) return '[redacted]';
     // A string can hold JSON again, such as a tool's output inside an event.

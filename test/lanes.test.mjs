@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { claudeArgs, claudeLane } from '../src/lanes/claude.mjs';
-import { codexArgs, codexLane } from '../src/lanes/codex.mjs';
+import { codexArgs, codexLane, parseCodex } from '../src/lanes/codex.mjs';
 import { CRITIQUE_SCHEMA } from '../src/workflows/plan.mjs';
 import { redactLog } from '../src/redact.mjs';
 import { findBin } from '../src/util.mjs';
@@ -191,4 +191,35 @@ test('claude gets no blanket permission to read, so it stays in the working fold
   const args = claudeArgs({ sandbox: 'read-only', addDirs: ['/more'], config: { allowedTools: ['Read'] } });
   assert.deepEqual(args.slice(args.indexOf('--allowedTools'), args.indexOf('--allowedTools') + 2), ['--allowedTools', 'Read']);
   assert.equal(args[args.indexOf('--add-dir') + 1], '/more');
+});
+
+test('a reconnect needs fresh, unambiguous completion with no other errors', () => {
+  const start = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }];
+  const notice = { type: 'error', message: 'Reconnecting... 2/5 (stream disconnected before completion: reset)' };
+  const answer = { type: 'item.completed', item: { type: 'agent_message', text: '{"ok":true}' } };
+  const done = { type: 'turn.completed', usage: { input_tokens: 3, output_tokens: 2 } };
+  const read = (events, last = '') => parseCodex([...start,...events].map(e => JSON.stringify(e)).join('\n'), last, {});
+  const valid = [notice, notice, answer, done];
+  assert.equal(read(valid).reconnects, 2);
+  assert.equal(read(valid).json.ok, true);
+  assert.equal(read(valid).usage.input, 3);
+  assert.equal(read(valid, '{"stale":true}').ok, false);
+  for (const events of [
+    [notice], [notice, done], [answer, notice, done], [notice, answer],
+    [notice, { type: 'error', message: 'quota' }, answer, done],
+    [notice, { type: 'turn.failed' }, answer, done],
+    [notice, { ...answer, item: { ...answer.item, text: 'bad {}' } }, done],
+    [notice, ...start, answer, done], [notice, done, answer, done], [answer, done, notice],
+  ]) assert.equal(read(events).ok, false);
+  const privateEvent = { item: { type: 'reasoning', text: 'sensitive' }, thinking: 'sensitive' };
+  assert.doesNotMatch(redactLog(JSON.stringify(privateEvent)), /sensitive/);
+});
+
+test('nonzero process exit overrides successful transport', async () => {
+  const result = await codexLane().run({ prompt: 'x', sandbox: 'read-only', cwd: process.cwd(), addDirs: [],
+    config: { ...fake('fake-codex.mjs'), binArgs: [path.join(fixtures, 'fake-codex.mjs'), '--fake-nonzero'] },
+    stepDir: stepDir(), timeoutMs: 30000 });
+  assert.equal(result.ok, false);
+  assert.equal(result.meta.exitCode, 7);
+  assert.equal(result.usage.input, 200);
 });

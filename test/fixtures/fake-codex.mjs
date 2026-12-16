@@ -33,3 +33,4 @@ const final = schema ? JSON.stringify(answer) : `draft ${JSON.stringify(seen)}`;
 emit({ type: 'item.completed', item: { id: 'i-1', type: 'agent_message', text: final } });
 emit({ type: 'turn.completed', usage: { input_tokens: 200, cached_input_tokens: 80, output_tokens: 30 } });
 fs.writeFileSync(out, final);
+if (args.includes('--fake-nonzero')) process.exitCode = 7;

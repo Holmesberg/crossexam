@@ -40,20 +40,35 @@ export function parseCodex(stdout, lastMessage, schema) {
       }),
       { input: 0, cachedInput: 0, output: 0 },
     ) : undefined;
-  const failure = events.find((event) => event.type === 'turn.failed' || event.type === 'error');
-  const text =
-    lastMessage ||
-    [...events].reverse().find((event) => event.type === 'item.completed' && event.item?.type === 'agent_message')?.item?.text ||
-    '';
+  // A reconnect can be cleared only by the same turn's final message and completion.
+  const retry = e => e.type === 'error' &&
+    /^Reconnecting\.\.\. \d+\/\d+(?: \(stream disconnected before completion: .+\))?$/.test(e.message);
+  const notices = events.filter(retry);
+  const failure = events.find(e => e.type === 'turn.failed' || (e.type === 'error' && !retry(e)));
   if (failure) {
     const reason = failure.error?.message ?? failure.message ?? JSON.stringify(failure).slice(0, 300);
-    return { ok: false, error: `codex reported ${failure.type}: ${reason}`, usage, session };
+    return { ok: false, error: 'codex reported ' + failure.type + ': ' + reason, usage, session };
   }
-  if (!text) return { ok: false, error: 'codex produced no final message', usage, session };
-  if (!schema) return { ok: true, text, usage, session };
-  const json = parseJsonLoose(text);
+  const final = events.at(-2);
+  const message = final?.type === 'item.completed' && final.item?.type === 'agent_message' ? final.item.text : '';
+  if (events.at(-1)?.type !== 'turn.completed' || typeof message !== 'string' || !message.trim()) {
+    return { ok: false, error: 'codex produced no final message followed by completion', usage, session };
+  }
+  if (notices.length && (!session || events[0]?.type !== 'thread.started' || events[1]?.type !== 'turn.started' ||
+      events.slice(2).some(e => ['thread.started','turn.started'].includes(e.type)) || turns.length !== 1 ||
+      events.length !== stdout.split('\n').filter(line => line.trim()).length ||
+      (lastMessage && lastMessage.trim() !== message.trim()))) {
+    return { ok: false, error: 'codex reconnect without unambiguous recovery', usage, session };
+  }
+  const text = lastMessage || message;
+  const recovery = notices.length ? { reconnects: notices.length } : {};
+  if (!schema) return { ok: true, text, usage, session, ...recovery };
+  let json;
+  if (notices.length) {
+    try { json = JSON.parse(text); } catch { /* fail closed below */ }
+  } else json = parseJsonLoose(text);
   if (json === undefined) return { ok: false, error: 'the final message is not JSON', usage, session };
-  return { ok: true, text: JSON.stringify(json, null, 2), json, usage, session };
+  return { ok: true, text: JSON.stringify(json, null, 2), json, usage, session, ...recovery };
 }
 
 export function codexLane() {
@@ -85,8 +100,9 @@ export function codexLane() {
       const lastMessage = fs.existsSync(lastMessageFile) ? fs.readFileSync(lastMessageFile, 'utf8').trim() : '';
       fs.rmSync(lastMessageFile, { force: true }); // output.md keeps the answer
       const meta = { exitCode: result.code, timedOut: result.timedOut, durationMs: result.durationMs };
-      if (result.timedOut) return { ok: false, error: `timed out after ${Math.round(timeoutMs / 60000)} minutes`, meta };
       const parsed = parseCodex(result.stdout, lastMessage, schema);
+      if (result.timedOut) return { ok: false, error: `timed out after ${Math.round(timeoutMs / 60000)} minutes`, usage: parsed.usage, session: parsed.session, meta };
+      if (parsed.reconnects) meta.reconnects = parsed.reconnects;
       if (parsed.ok && result.code !== 0) return { ok: false, error: `exit ${result.code}: ${result.stderr.slice(0, 400)}`, usage: parsed.usage, session: parsed.session, meta };
       if (!parsed.ok && result.code !== 0 && !parsed.session) parsed.error = `exit ${result.code}: ${(result.error ?? result.stderr).slice(0, 400)}`;
       return { ...parsed, meta };

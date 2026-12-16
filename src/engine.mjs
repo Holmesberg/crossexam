@@ -287,7 +287,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         run.usage.agentsStarted += 1;
         poolState(run, pool).agentsStarted += 1;
         const attempts = setAside(id, run.steps[id], blind);
-        run.steps[id] = { status: 'running', hash, wanted, lane, role, sandbox, model: config.model, effort: config.effort, attempt: attempts.length + 1, ...(attempts.length && { attempts }), startedAt: iso() };
+        run.steps[id] = { status: 'running', hash, wanted, lane, role, sandbox, promptHash: sha256(prompt), model: config.model, effort: config.effort, attempt: attempts.length + 1, ...(attempts.length && { attempts }), startedAt: iso() };
         save();
         writeText(path.join(stepDir(id), 'prompt.md'), prompt);
         log({ type: 'step-start', id, lane, role });
@@ -326,6 +326,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
           durationMs: result.meta?.durationMs,
           usage: result.usage,
           session: result.session,
+          ...(result.ok && result.meta?.reconnects && { recovered: result.meta.reconnects }),
           error: result.ok ? undefined : result.error,
           ...(limited && { limited: true }),
           ...(blind && result.ok && { blindness: blindness(stepDir(id), lane, prompt, blind) }),
