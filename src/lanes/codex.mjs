@@ -30,16 +30,16 @@ export function parseCodex(stdout, lastMessage, schema) {
     })
     .filter(Boolean);
   const session = events.find((event) => event.type === 'thread.started')?.thread_id;
-  const usage = events
-    .filter((event) => event.type === 'turn.completed' && event.usage)
-    .reduce(
+  const turns = events.filter((event) => event.type === 'turn.completed');
+  const usage = turns.length && turns.every(event => event.usage?.input_tokens != null && event.usage?.output_tokens != null)
+    ? turns.reduce(
       (sum, event) => ({
         input: sum.input + (event.usage.input_tokens ?? 0),
         cachedInput: sum.cachedInput + (event.usage.cached_input_tokens ?? 0),
         output: sum.output + (event.usage.output_tokens ?? 0),
       }),
       { input: 0, cachedInput: 0, output: 0 },
-    );
+    ) : undefined;
   const failure = events.find((event) => event.type === 'turn.failed' || event.type === 'error');
   const text =
     lastMessage ||

@@ -8,6 +8,7 @@ import { execute } from '../src/engine.mjs';
 import { claudeLane } from '../src/lanes/claude.mjs';
 import { codexLane } from '../src/lanes/codex.mjs';
 import { createRun, loadRun, runDir } from '../src/store.mjs';
+import { fileHash } from '../src/util.mjs';
 import hunt, { judgeControl, makeSlices } from '../src/workflows/hunt.mjs';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -163,4 +164,143 @@ test('routing one command line to the other marks every finding as judged by the
   const all = [...findings(w).surviving, ...findings(w).rejected].filter((finding) => finding.skeptic);
   assert.ok(all.length && all.every((finding) => finding.sameFamily));
   assert.equal(run.output.sameFamily, all.length);
+});
+
+const missingWitness = { ...real, witness: { kind: 'none', content: '' } };
+const opinion = (verdict) => ({ verdict, reason: 'Model judgment', evidence: 'Read a.js' });
+
+async function simulate(strategy, { control, lead, slices, answer, budget } = {}) {
+  const w = workspace({}, control);
+  const inputs = w.run.spec.inputs;
+  if (!control) delete inputs.controlFile;
+  if (slices) {
+    inputs.slicesFile = path.join(w.dir, 'slices.json');
+    fs.writeFileSync(inputs.slicesFile, JSON.stringify(slices));
+  }
+  Object.assign(inputs, { strategy, lead });
+  const calls = [];
+  const lane = (name) => ({
+    available: async () => ({ ok: true }),
+    async run(step) {
+      calls.push({ ...step, lane: name });
+      return { ok: true, json: answer?.(step, name) ?? (step.role === 'hunter' ? { findings: [missingWitness] } : opinion('rejected')) };
+    },
+  });
+  const run = await execute({ state: w.state, run: w.run, workflow: hunt,
+    lanes: { claude: lane('claude'), codex: lane('codex') }, profile: { hunt: { sliceFiles: 1 }, budget } });
+  return { calls, run, report: () => findings(w), dir: runDir(w.state, run.id) };
+}
+
+test('independent and critique give both models the whole target and keep identical discoveries, including disputed claims', async () => {
+  const independent = await simulate('independent');
+  const critique = await simulate('critique');
+  assert.equal(independent.run.state, 'done', independent.run.error);
+  assert.equal(critique.run.state, 'done', critique.run.error);
+  assert.deepEqual(critique.report().raw, independent.report().raw);
+  assert.deepEqual(independent.report().slices, [{ name: 'whole', paths: ['.'] }]);
+  assert.deepEqual(independent.report().raw.map(item => item.id), ['whole-claude-1', 'whole-codex-1']);
+  assert.deepEqual(independent.calls.map(call => call.lane).sort(), ['claude', 'codex']);
+  assert.equal(critique.calls.length, 4);
+  assert.deepEqual(critique.calls.map(call => call.role), ['hunter', 'hunter', 'skeptic', 'skeptic']);
+  assert.ok([...independent.calls, ...critique.calls.slice(0, 2)].every(call =>
+    call.prompt === independent.calls[0].prompt && call.sandbox === 'read-only'));
+  assert.equal(critique.report().rejected.length, 0);
+  assert.ok(critique.report().surviving.every(item => item.hunter !== item.skeptic.lane));
+  assert.equal(critique.report().surviving.length, 2);
+  assert.ok(independent.report().classifications.every(item => item.assessment === 'unreviewed'));
+  assert.ok(critique.report().classifications.every(item => item.assessment === 'disputed' && item.witness === 'missing' && !item.executed));
+  assert.equal(critique.run.output.findingsHash, fileHash(critique.run.output.findings));
+});
+
+test('a second model can find a defect on the first model’s target without receiving its answer', async () => {
+  const { calls, report, run } = await simulate('independent', {
+    slices: [{ name: 'first', paths: ['a.js'] }, { name: 'second', paths: ['b.js'] }],
+    answer: (step, name) => ({ findings: name === 'codex' && step.prompt.includes('a.js') ? [real] : [] }),
+  });
+  assert.equal(run.state, 'done', run.error);
+  for (const file of ['a.js', 'b.js']) {
+    assert.deepEqual(calls.filter(call => call.prompt.includes(file)).map(call => call.lane).sort(), ['claude', 'codex']);
+  }
+  assert.ok(calls.every(call => !call.prompt.includes(real.claim)));
+  assert.deepEqual(report().surviving.map(item => item.id), ['first-codex-1']);
+  assert.deepEqual(report().discovery.map(({ wanted, lane, reports }) => [wanted, lane, reports]), [
+    ['claude', 'claude', 0], ['codex', 'codex', 1], ['claude', 'claude', 0], ['codex', 'codex', 0],
+  ]);
+});
+
+test('single, repeat and minimal honor the lead and spend no agents on review', async () => {
+  const single = await simulate('single', { lead: 'codex' });
+  const repeat = await simulate('repeat', { lead: 'codex' });
+  const minimal = await simulate('minimal', { lead: 'codex' });
+  assert.equal(single.calls.length, 1);
+  assert.equal(minimal.calls.length, 1);
+  assert.equal(repeat.calls.length, 2);
+  assert.ok([...single.calls, ...repeat.calls, ...minimal.calls].every(call => call.lane === 'codex' && call.role === 'hunter'));
+  assert.ok(repeat.calls.every(call => call.prompt === single.calls[0].prompt));
+  assert.ok(minimal.calls[0].prompt.length < single.calls[0].prompt.length);
+  assert.deepEqual(repeat.report().raw.map(item => item.id), ['whole-codex-1', 'whole-codex-repeat-1']);
+});
+
+test('review pauses cannot hide, overwrite or silently approve the original discoveries', async () => {
+  const { run, dir } = await simulate('critique', { budget: { maxAgents: 2 } });
+  assert.equal(run.state, 'paused_budget', run.error);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'raw-findings.json'), 'utf8'));
+  assert.deepEqual(saved.raw.map(item => item.answeredBy), ['claude', 'codex']);
+  assert.equal(fs.existsSync(path.join(dir, 'findings.json')), false);
+});
+
+test('a filename or a wrong diagnosis never satisfies the pager smoke control', () => {
+  const control = JSON.parse(fs.readFileSync(path.join(fixtures, '../../examples/hunt-smoke/control.json'), 'utf8'));
+  const wrong = { ...real, file: 'pager.mjs', title: 'Mutation in pager.mjs', claim: 'Reading a page mutates the array.', mechanism: 'Removes entries.' };
+  assert.deepEqual(judgeControl(control, [wrong]).missedDefects, ['D1']);
+  assert.deepEqual(judgeControl({ defects: [{ id: 'D', match: 'pager.mjs' }] }, [wrong]).missedDefects, ['D']);
+  assert.deepEqual(judgeControl(control, [real]).missedDefects, ['D1'], 'right keyword in wrong file');
+  assert.deepEqual(judgeControl(control, [{ ...real, file: './pager.mjs' }]).matchedDefects, ['D1']);
+});
+
+test('text controls never present a witness as tested, even when reviewers agree on prose', async () => {
+  const prose = { ...real, witness: { kind: 'failing-test', content: 'This is not a runnable test.' } };
+  const { run, report } = await simulate('scripted', {
+    control: { defects: [{ id: 'D', match: 'skips the last' }] },
+    answer: (step) => step.role === 'hunter' ? { findings: [prose] } : opinion('confirmed'),
+  });
+  assert.equal(run.state, 'done', run.error);
+  assert.equal(report().control.measure, 'diagnosis-text');
+  assert.equal(report().control.witnesses, 'unverified');
+  assert.ok(report().classifications.every(item => item.witness === 'proposed' && !item.executed));
+});
+
+test('unresolved or untested negative controls cannot pass, and an independent hunt spends no hidden review calls', async () => {
+  const control = { defects: [], falseFindings: [planted] };
+  for (const strategy of ['independent', 'critique', 'scripted']) {
+    const { run, calls, report } = await simulate(strategy, {
+      control, answer: (step) => step.role === 'hunter' ? { findings: [] } : opinion('unverifiable'),
+    });
+    assert.equal(run.state, 'failed');
+    assert.match(run.error, /inconclusive/);
+    assert.equal(report().control.status, 'inconclusive');
+    assert.deepEqual(report().control.unresolvedFalseFindings, ['F1']);
+    assert.ok(calls.filter(call => call.role === 'hunter').every(call => !call.prompt.includes(planted.claim)));
+    assert.equal(calls.filter(call => call.role === 'skeptic').length, strategy === 'independent' ? 0 : 1);
+  }
+});
+
+test('controls refuse empty patterns, ambiguous text, normalized duplicate IDs and malformed probes', async () => {
+  for (const control of [
+    { defects: [{ id: 'D', match: ' ' }] },
+    { defects: [{ id: 'D', anyOf: [] }] },
+    { defects: [{ id: 'D', match: 'x', anyOf: ['y'] }] },
+    { defects: [{ id: 'D1', match: 'x' }, { id: 'd1', match: 'y' }] },
+    { defects: [], falseFindings: [{ ...planted, severity: 'invalid' }] },
+  ]) {
+    const { calls, run } = await simulate('critique', { control });
+    assert.equal(calls.length, 0);
+    assert.equal(run.state, 'failed');
+  }
+  const ambiguous = judgeControl({ defects: [{ id: 'D1', match: 'off-by-one' }, { id: 'D2', match: 'last item' }] }, [real]);
+  assert.equal(ambiguous.status, 'inconclusive');
+  assert.deepEqual(ambiguous.ambiguousDefects, ['D1', 'D2']);
+  const { run, calls } = await simulate('critique', { slices: [{ name: 'a.b', paths: ['a.js'] }, { name: 'A B', paths: ['b.js'] }] });
+  assert.equal(run.state, 'failed');
+  assert.equal(calls.length, 0);
 });

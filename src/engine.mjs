@@ -23,6 +23,7 @@ const STEP_ID = /^[a-z0-9][a-z0-9-]*$/;
 export async function execute({ state, run, workflow, lanes, profile = {}, release = acquire(state, run.id) }) {
   const startedAt = Date.now();
   const budget = { ...DEFAULT_BUDGET, ...(profile.budget ?? {}), ...(run.spec.budget ?? {}) };
+  run.budget = budget;
   run.state = 'running';
   delete run.pause;
   delete run.error;
@@ -31,7 +32,17 @@ export async function execute({ state, run, workflow, lanes, profile = {}, relea
   appendEvent(state, run.id, { type: 'execute', budget });
   for (const left of stopLeftAgents(path.join(runDir(state, run.id), 'steps'))) appendEvent(state, run.id, { type: 'left-agent-stopped', ...left });
   const context = createContext({ state, run, lanes, profile, budget, startedAt });
+  let fingerprint;
   try {
+    if (run.spec.snapshot) {
+      if (run.snapshotMismatch) throw new Error('The benchmark inputs changed. Start a fresh run.');
+      const { snapshot } = await import('./eval/snapshot.mjs');
+      fingerprint = () => snapshot(run.spec.inputs, profile, run.spec.cwd);
+      const hash = fingerprint();
+      if (run.snapshot && hash !== run.snapshot) throw new Error('The benchmark inputs changed. Start a fresh run.');
+      run.snapshot = hash;
+      saveRun(state, run);
+    }
     run.output = await workflow.run(context, run.spec.inputs ?? {});
     run.state = 'done';
   } catch (error) {
@@ -43,6 +54,15 @@ export async function execute({ state, run, workflow, lanes, profile = {}, relea
       run.error = String(error?.stack ?? error);
     }
   } finally {
+    if (fingerprint && run.snapshot) {
+      try {
+        if (fingerprint() !== run.snapshot) throw new Error('The benchmark inputs changed during execution. Start a fresh run.');
+      } catch (error) {
+        run.snapshotMismatch = true;
+        run.state = 'failed';
+        run.error = error.message;
+      }
+    }
     run.elapsedMs += Date.now() - startedAt;
     saveRun(state, run);
     appendEvent(state, run.id, { type: 'stop', state: run.state, pause: run.pause, error: run.error?.split('\n')[0] });
@@ -142,6 +162,8 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
 
   function finishFromFiles(id, schema) {
     const text = fs.readFileSync(path.join(stepDir(id), 'output.md'), 'utf8');
+    const recorded = run.steps[id]?.outputHash;
+    if (recorded && recorded !== sha256(text)) throw new Error('The saved answer changed.');
     if (!schema) {
       if (!text.trim()) throw new Error(`Step ${id}: the answer is empty.`);
       return { text, json: undefined };
@@ -158,7 +180,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
     if (record?.hash === hash && record.status === 'submitted') {
       const result = finishFromFiles(id, schema);
       addUsage(poolState(run, poolName(profile, answering(wanted))), record.usage, record.durationMs);
-      run.steps[id] = { ...record, status: 'done', finishedAt: iso(), ...(blind && { blindness: blindness(stepDir(id), 'host', prompt) }) };
+      run.steps[id] = { ...record, status: 'done', outputHash: sha256(fs.readFileSync(path.join(stepDir(id), 'output.md'))), finishedAt: iso(), ...(blind && { blindness: blindness(stepDir(id), 'host', prompt) }) };
       save();
       log({ type: 'step-done', id, lane: 'host' });
       return { ...result, lane: 'host', blindness: run.steps[id].blindness };
@@ -265,7 +287,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         run.usage.agentsStarted += 1;
         poolState(run, pool).agentsStarted += 1;
         const attempts = setAside(id, run.steps[id], blind);
-        run.steps[id] = { status: 'running', hash, wanted, lane, role, attempt: attempts.length + 1, ...(attempts.length && { attempts }), startedAt: iso() };
+        run.steps[id] = { status: 'running', hash, wanted, lane, role, sandbox, model: config.model, effort: config.effort, attempt: attempts.length + 1, ...(attempts.length && { attempts }), startedAt: iso() };
         save();
         writeText(path.join(stepDir(id), 'prompt.md'), prompt);
         log({ type: 'step-start', id, lane, role });
@@ -299,6 +321,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         run.steps[id] = {
           ...run.steps[id],
           status: result.ok ? 'done' : 'failed',
+          ...(result.ok && { outputHash: sha256(result.text) }),
           finishedAt: iso(),
           durationMs: result.meta?.durationMs,
           usage: result.usage,

@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { demo } from '../examples/eval-demo/demo.mjs';
+import { evaluate, packet } from '../src/eval/files.mjs';
+import { calibrate, makePacket, score } from '../src/eval/score.mjs';
+import { summarize } from '../src/eval/history.mjs';
+import { readJson, writeJson } from '../src/util.mjs';
+import { parseClaude } from '../src/lanes/claude.mjs';
+import { parseCodex } from '../src/lanes/codex.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cross-eval-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+function cli(...args) {
+  return spawnSync(process.execPath, [path.join(root, 'bin/crossexam.mjs'), ...args], { encoding:'utf8' });
+}
+const gold = { id: 'shop', target:'fixture-1', defects: [{ id:'D1',rubric:'Short page' },{ id:'D2',rubric:'Rounding' }] };
+function sample() {
+  const result = makePacket(gold, { claims: ['a','b','c','d','e'].map(id => ({ id, claim:'pager.mjs' })) });
+  result.grade.labels.forEach((r,i) => Object.assign(r, { verdict: ['D1','D1','D2','false','unknown'][i], evidence:'Control', witness:'missing' }));
+  return result;
+}
+const selection = { retained: ['a','d','e'], supported: ['d'] };
+
+test('a repeated true answer buys no extra credit and an agreed falsehood earns none', () => {
+  const p = sample();
+  const result = score(p, p.grade, selection);
+  assert.equal(result.raw.recall, 1);
+  assert.equal(result.raw.duplicates, 1);
+  assert.equal(result.raw.precision, 0.5);
+  assert.equal(result.precision, 1/3);
+  assert.deepEqual(result.lost, ['D2']);
+  assert.deepEqual(result.supportedOnly.lost, ['D1','D2']);
+  assert.equal(result.supportedOnly.precision, 0);
+  assert.equal(result.unknown, 1);
+  assert.equal(result.reproducerValidity, null);
+});
+
+test('no findings on a clean case is not perfect precision, recall or witness validity', () => {
+  const p = makePacket({ ...gold, defects: [] }, { claims: [] });
+  const result = score(p, p.grade, { retained: [] });
+  assert.equal(result.precision, null);
+  assert.equal(result.recall, null);
+  assert.equal(result.falsePositives, 0);
+  assert.equal(result.reproducerValidity, null);
+});
+
+test('stale, partial, unsupported and malformed labels are rejected', () => {
+  for (const change of [
+    p => { p.content.claims[0].claim = 'changed'; },
+    p => { p.reference = structuredClone(gold); p.reference.defects[0].rubric = 'changed'; },
+    p => p.grade.labels.pop(), p => p.grade.labels.push(p.grade.labels[0]),
+    p => { p.grade.labels[0].verdict = 'invented'; },
+    p => { p.grade.labels[0].witness = 'valid'; },
+    p => { p.grade.labels[0].evidence = ' '; },
+    p => { p.grade.by = 'model'; },
+  ]) {
+    const p = sample();
+    change(p);
+    assert.throws(() => score(p, p.grade, selection));
+  }
+});
+
+test('judge needs positive and negative calibration and cannot attest to execution', () => {
+  const yes = { id:'yes', expected:true, actual:true };
+  const no = { id:'no', expected:false, actual:false };
+  const config = { id:'v1', minimum:0.9, examples:[yes, no] };
+  assert.throws(() => calibrate({ ...config, examples:[yes] }), /both/);
+  const p = sample();
+  Object.assign(p.grade, { by:'judge', judge:'v1' });
+  for (const actual of [null,true]) {
+    const bad = calibrate({ ...config, examples:[yes, { ...no, actual }] });
+    assert.equal(bad.passed, false);
+    assert.throws(() => score(p, p.grade, selection, bad), /calibration/);
+  }
+  assert.equal(score(p, p.grade, selection, calibrate(config)).precision, 1/3);
+  const w = makePacket(gold, { claims:[{ id:'a', witness:{kind:'failing-test',content:'test'} }] });
+  assert.throws(() => score(w, { ...w.grade, by:'judge', judge:'v1', labels:[{id:'a',verdict:'D1',witness:'valid',evidence:'I believe it'}] },
+    { retained:['a'] }, calibrate(config)), /execution/);
+});
+
+test('requirement omissions remain visible after synthesis', () => {
+  const p = makePacket({ id:'plan',target:'brief',requirements:gold.defects }, { answers:['both'],reviews:[],final:'one' });
+  p.grade.labels.forEach((r,i) => Object.assign(r, { before:'met',verdict:i ? 'missed':'met',evidence:'Compare to brief' }));
+  assert.deepEqual(score(p,p.grade), { beforeRequirements:1,requirements:0.5,lost:['D2'],gained:[],unknown:0 });
+});
+
+test('compare by case and trial, reject reuse, missing pairs, changed sources and unknown denominators', () => {
+  const r = { arm:'a',case:'one',trial:1,run:'run1',recall:1,tokens:100,wallMs:1,snapshot:'abc' };
+  const s = { ...r, arm:'b', run:'run2',recall:0.5 };
+  const c = { baseline:'a',candidate:'b',metric:'recall',maxDrop:0 };
+  assert.equal(summarize([s,r],c).gate,'failed');
+  assert.equal(summarize([s,r],{ ...c,maxDrop:0.5 }).gate,'passed');
+  for (const patch of [{run:'run1'},{trial:2},{snapshot:'other'},{grader:'other'}]) {
+    assert.throws(() => summarize([r,{...s,...patch}],c));
+  }
+  for (const patch of [{snapshot:null},{recall:null},{budget:{maxAgents:1}}]) {
+    assert.equal(summarize([r,{...s,recall:1,...patch}],c).gate,'failed');
+  }
+  assert.throws(() => summarize([r,s], {...c,maxDorp:0}), /Unknown/);
+});
+
+test('demo runs all six strategies twice, supports detached scoring and refuses edits', async t => {
+  const dir = temp(t);
+  const file = await demo(dir);
+  const report = evaluate(file);
+  assert.equal(report.history.length, 6);
+  assert.equal(report.gate, 'off');
+  assert.equal(report.comparison.differences.mean,-0.5);
+  const pair = report.rows.find(row => row.id === 'critique-2');
+  assert.equal(pair.reproducedRecall,1);
+  assert.equal(pair.supportedOnly.reproducedRecall,0);
+  assert.deepEqual(pair.discovery.map(pass => pass.unique),[['page'],[]]);
+  assert.equal(report.history.find(r => r.arm === 'scripted').recall.sampleSD,Math.SQRT1_2);
+  const printed = cli('packet',file,'critique-2');
+  assert.equal(printed.status,0,printed.stderr);
+  assert.doesNotMatch(printed.stdout,/skeptic|claude|codex|critique|surviving|rejected/);
+  const suite = readJson(file);
+  suite.comparison.maxDrop = 0;
+  writeJson(file,suite);
+  const result = cli('eval',file);
+  assert.equal(result.status,1);
+  assert.equal(JSON.parse(result.stdout).gate,'failed');
+  const sample = suite.samples[0];
+  fs.appendFileSync(path.join(dir,sample.run,'findings.json'),' ');
+  assert.throws(() => packet(file,sample.id), /changed/);
+});
+
+test('task, plan and hunt work through the CLI with fake lanes and immutable snapshots', t => {
+  const dir = temp(t);
+  const cwd = path.join(dir,'target');
+  fs.mkdirSync(cwd);
+  const brief = path.join(dir,'brief.md');
+  fs.writeFileSync(brief,'Find and explain incorrect behavior.');
+  fs.writeFileSync(path.join(cwd,'a.mjs'),'export const x=0;');
+  const fake = name => ({ bin:process.execPath,binArgs:[path.join(root,'test','fixtures','fake-' + name + '.mjs')] });
+  const profile = writeJson(path.join(dir,'profile.json'), { lanes:{ claude:fake('claude'),codex:fake('codex') } });
+  const state = path.join(dir,'state');
+  for (const name of ['task','plan','hunt']) {
+    const args = name === 'plan' ? ['--brief',brief,'--recheck-revision'] : name === 'task' ? ['--brief',brief,'--strategy','critique'] : ['--strategy','independent'];
+    const result = cli('run', name, '--snapshot','--cwd',cwd,'--state',state,'--profile',profile,...args);
+    assert.equal(result.status,name === 'hunt' ? 0 : 3, result.stdout + result.stderr);
+    const run = path.join(state,'runs',result.stdout.match(/Started run ([^.]+)/)[1]);
+    const sample = {id:'trial',case:'shop',trial:1,run,grade:'labels.json'};
+    const reference = name === 'hunt' ? gold : { id:'shop',target:'brief',requirements:gold.defects };
+    const file = writeJson(path.join(dir,'suite.json'),{version:1,cases:[reference],samples:[sample]});
+    const p = packet(file,sample.id);
+    for (const r of p.grade.labels) Object.assign(r,{before:'met',verdict:'missed',evidence:'Fixture'});
+    writeJson(path.join(dir,sample.grade),p.grade);
+    const [row] = evaluate(file).rows;
+    assert.ok(row.tokens > 0);
+    assert.ok(row.snapshot);
+    assert.equal(row.workflow,name);
+    if (name !== 'hunt') assert.deepEqual(row.lost,['D1','D2']);
+  }
+});
+
+test('absent token telemetry cannot look like free work', () => {
+  assert.equal(parseClaude('{"subtype":"success","result":"x","usage":{}}').usage,undefined);
+  assert.equal(parseCodex('{"type":"turn.completed"}','x').usage,undefined);
+});

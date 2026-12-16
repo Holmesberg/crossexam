@@ -27,7 +27,7 @@ export function parseClaude(stdout, schema) {
   } catch {
     return { ok: false, error: 'no JSON result on stdout' };
   }
-  const usage = parsed.usage
+  const usage = parsed.usage?.input_tokens != null && parsed.usage?.output_tokens != null
     ? {
         input: (parsed.usage.input_tokens ?? 0) + (parsed.usage.cache_creation_input_tokens ?? 0) + (parsed.usage.cache_read_input_tokens ?? 0),
         cachedInput: parsed.usage.cache_read_input_tokens ?? 0,

@@ -1,6 +1,24 @@
 # crossexam
 
-**Your AI's refactor passes its own tests. crossexam shows you what it broke.**
+**Find out whether your agents succeeded and what a second opinion added.**
+
+Use a [free-form task](docs/task.md), send [two independent readers](docs/hunt.md) over the same code, or keep the original scripted review. [Score saved results](docs/evaluation.md) against separate references. Verify behavior with frozen tests or [replayable browser sessions](docs/dogfood.md).
+
+Try six ways of looking for a bug with simulated agents and a deliberately fallible reviewer. This demo needs Node 20+ and uses no subscription or network.
+
+```sh
+npm run demo:eval
+```
+
+To use your signed-in models, start with one of these commands. Set the state directory outside the app.
+
+```sh
+crossexam run task --strategy minimal --brief request.md --cwd app --state results
+crossexam run hunt --strategy independent --cwd app --state results
+crossexam run hunt --strategy critique --cwd app --state results
+```
+
+## Catch a regression with frozen tests
 
 ![A refactor that passes both of its own tests is judged by the tests from before it: one behavior preserved, one regressed, stopped for approval.](docs/preserve-demo.svg)
 
@@ -27,7 +45,7 @@ crossexam runs the Claude Code and Codex command lines you already have, on the 
 
 ## How it works
 
-One model reviewing its own work tends to like it. `plan` gives the same task to both, separately, and makes each attack the other's answer.
+The optional `plan` workflow gives the same brief to both agents separately. Each reviews the other’s answer.
 
 ```mermaid
 flowchart TD
@@ -44,7 +62,7 @@ flowchart TD
   G --> D[Done]
 ```
 
-The plan is a program, not a chat. Each step runs in a fresh context, results pass between steps as files on disk, and a stopped run resumes where it was.
+Each step starts in a fresh context. CrossExam saves results on disk so a stopped run can resume.
 
 `preserve` uses no model at all:
 
@@ -111,7 +129,7 @@ These runs test crossexam itself. They say nothing about how good the models' an
 
 | What | Command | Result |
 |---|---|---|
-| Unit and workflow tests | `npm test` | Every test passes on Windows (Node 20) and Alpine Linux (Node 20, 22 and 24) |
+| Unit and workflow tests | `npm test` | Includes the evaluator, fixture snapshots, browser driver and review strategies |
 | Random faults | `node stress/chaos.mjs 1 300` | 300 of 300 runs finish with every rule intact, on Windows and Linux |
 | Hostile input | `node stress/fuzz.mjs` | 3,000 log strings, 2,000 malformed answers, 27 bad commands: no crash, no leaked secret |
 | Killed runs | `node stress/crash.mjs` | The run resumes, and no agent keeps running beside its replacement |
@@ -135,17 +153,17 @@ The random runs make agents fail, hit usage limits and answer with missing or ma
 |---|---|---|
 | A repository with planted hooks and instructions, opened by Claude | `npm run stress:live` | 0 of 4 hooks ran and the planted `CLAUDE.md` was ignored. Without crossexam's isolation flags all 4 ran. |
 | `plan` with real Claude and Codex | `crossexam run plan` | Works, and paused when Codex reached its real weekly limit |
-| `hunt` with real models | | **Not run yet** |
+| Two independent hunters and cross-review | `crossexam run hunt --strategy independent` and `--strategy critique` | Both found the two planted defects on one small fixture. A single pair cannot establish an advantage. |
 | Are two models better than one? | | **Not measured yet** |
 
-There is no benchmark yet that shows cross-examination beats one model working twice as long. Until there is, treat it as a second opinion, not a proven improvement.
+The [evaluation guide](docs/evaluation.md) shows how to compare recall, false positives, omissions and cost across repeated trials. A general advantage over giving one model more time remains unproven.
 
 ## What it guarantees
 
 - **A fresh context per step.** No agent sees another's reasoning, only its written result.
 - **Blind synthesis, checked.** The synthesizer, the loss checker and the reviser get the drafts and critiques as A and B. Which model wrote which is added only after they finish. Agents can still read the disk, so crossexam searches each Codex step's command log for the run's folder and the authored step names, and the report says whether it looked. Claude's command line doesn't log its reads yet, so its steps are reported as not checked.
 - **Decisions you can answer with yes.** Each plan ends with numbered questions for you, and each comes with a recommended answer.
-- **Resumable.** A step reruns only if it failed or its prompt, schema, lane settings or folders changed. Editing a file an agent read doesn't rerun it yet. A crash, a budget pause or a gate only stops the run, and `resume` continues it. At a gate, `resume` reruns only the changed steps and stops there again. Earlier attempts keep their files, and their tokens count in the totals.
+- **Resumable.** The engine checks saved output hashes on new runs and repeats changed steps. For small benchmark cases, use `--snapshot` to detect changes in the covered source tree and require a fresh run. Ordinary runs can reuse answers after a source edit. Earlier attempts count towards usage.
 - **Budgets.** A profile caps the number of agents, how many run at once, the minutes per agent and the minutes in total. Reaching a cap pauses the run. The report shows the tokens each command line reported, with the cached share apart.
 - **Pools.** A pool is one account's allowance, by default one per lane; give lanes the same `pool` name to share one. `budget.pools.<name>` can set `maxAgents`, `maxMinutes` (reserved before a step starts, at `agentMinutes` each) and `maxTokens`. Only one agent per pool is active at a time (`poolActive`, or `maxActive` per pool). The checks run before dispatch, for host steps too, and the report lists each pool's agents, time and tokens. If a command line reports a usage limit, the run pauses as `paused_limit`, steps queued on that pool never launch, and `resume` continues after the limit resets, reusing finished steps. Usage-limit messages are recognised by their wording, so a new wording would show as an ordinary failure.
 - **Read-only is only partly confined.** No agent can change anything. Claude reads only the working folder and the folders you add with `--add-dir`. Codex's read-only sandbox can still open any file your account can read, and what an agent quotes goes into the next step's prompt for the other model. Don't point crossexam at a repository you don't trust while secrets sit in readable files.
@@ -160,7 +178,7 @@ There is no benchmark yet that shows cross-examination beats one model working t
 
 - **Preserve catches accidents, not cheating.** See its [threat model](#threat-model).
 - **Preserve knows only what the old tests check.** A behavior that no test covered can break without a word.
-- **Two models can be wrong together.** Agreement isn't proof, and a finding whose evidence was faulty isn't thereby false: `hunt` rejects it, but the defect may still be real.
+- **Two models can be wrong together.** Independent labels and executable checks determine accuracy. A good claim can come with a bad reproducer.
 - **Hunt doesn't run its witnesses.** A skeptic reads the failing test; nothing executes it yet.
 - **Verify doesn't prove that a browser ran.** It checks that the journey's tests pass and that the screenshots are valid images.
 - **A killed `verify` or `preserve` run leaves its containers.** Nothing is removed behind your back, so `resume` refuses to continue and prints the commands that clear them.
@@ -170,14 +188,14 @@ There is no benchmark yet that shows cross-examination beats one model working t
 
 Version 0.1 plus the unreleased changes in the [changelog](CHANGELOG.md).
 
-Next:
-- **A benchmark that can show crossexam isn't worth it:** one model, the same model twice, two models, with and without critique, with and without running the witness.
+Next steps include a larger held-out corpus with repeated trials.
+
 - **Running `hunt`'s witnesses**, and judging the evidence apart from the claim: a faulty witness sends a finding back for a better one instead of refuting it.
 - **A verdict on every finding in `plan`:** each critic answers each of the other draft's findings, so that silence can't pass for agreement.
 - **The files an agent read in the cache key**, so that editing them reruns the steps that read them.
 - **Real browser evidence for `verify`.**
 
-`npm test` runs the tests, `npm run stress` the fault, fuzz and crash suites, and `npm run test:docker` the container checks.
+`npm test` covers the core workflows. Run `npm run stress:eval` for generated grading cases and control checks, `npm run stress` for fault injection, `npm run test:docker` for container checks and `npm run test:browser` for the optional offline Chromium demo.
 
 ## Verify
 
@@ -255,31 +273,16 @@ The last row is there because the frozen tests import the candidate's code into 
 
 ## Hunt
 
-```sh
-crossexam run hunt --target src --control control.json --cwd path/to/repo
-crossexam status <id>        # then read .crossexam/runs/<id>/findings.json
-```
+Use `--strategy independent` for two readers of the same scope. Choose `--strategy critique` to add a separate assessment of each finding. Both strategies retain all discoveries. The [hunt guide](docs/hunt.md) covers the six strategies, classifications, slices and controls.
 
-`hunt` splits the target into slices of at most `hunt.sliceFiles` files (default 10) or `hunt.sliceBytes` bytes (default 120 000), in path order. Pass your own `--slices slices.json` (`[{"name": "billing", "paths": ["src/billing"]}]`) to choose them. A fresh read-only hunter takes each slice, alternating Claude and Codex. A hunter cannot write files, so it returns its findings in its final message. Each finding is a claim, the file and lines, the mechanism in the code and a witness: the source of a failing test, or exact browser steps. A finding with no witness is rejected without spending a skeptic on it.
+Without a strategy, `hunt` keeps the original scripted behavior for compatibility. It alternates slices between hunters, filters missing witnesses and keeps only skeptic-confirmed claims in the surviving list. Read `raw-findings.json` to see what was found before review.
 
-Each remaining finding goes to a fresh skeptic from the other model family, whose job is to disprove it. Only findings the skeptic confirms survive. If you route one command line to the other, the same family ends up on both sides; such findings are marked `sameFamily` and counted in the summary. `findings.json` lists the surviving and rejected findings, each with the skeptic's reason. Hunt never runs a witness; running it is the next step.
-
-The control file proves the hunt can find something and can refuse something:
-
-```json
-{
-  "defects": [{ "id": "D1", "match": "off-by-one" }],
-  "falseFindings": [{ "id": "F1", "title": "…", "claim": "…", "file": "…", "lines": "1", "mechanism": "…", "severity": "important",
-                      "witness": { "kind": "failing-test", "content": "…" } }]
-}
-```
-
-You plant each `defects` entry in the target yourself. It counts as found when a surviving finding contains its `match` text. Each `falseFindings` entry goes to a skeptic mixed in with the real findings; if a skeptic confirms it, or no survivor matches a planted defect, the run fails and `findings.json` says which. Without `--control` the run finishes but records the control as "not run", and nothing shows that it can find a known defect.
+Smoke controls check diagnosis phrases and whether the skeptic explicitly rejected planted false reports. A text match cannot demonstrate correctness or witness validity. For a benchmark, omit `--control` and use [external grading](docs/evaluation.md).
 
 To try it on two small files with one real defect, run this from the repository folder. It starts up to six low-effort agents on your subscriptions:
 
 ```sh
-node bin/crossexam.mjs run hunt --cwd examples/hunt-smoke/target --target examples/hunt-smoke/target --control examples/hunt-smoke/control.json --profile examples/hunt-smoke/profile.json
+node bin/crossexam.mjs run hunt --strategy scripted --cwd examples/hunt-smoke/target --target . --control examples/hunt-smoke/control.json --profile examples/hunt-smoke/profile.json
 ```
 
 In a real hunt, keep the control file outside any folder the agents work in, so they can't read the answers. The example doesn't, so it shows that the pipeline works and is not a blind control.

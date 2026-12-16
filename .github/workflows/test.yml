@@ -25,3 +25,5 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
+      - name: Stress the evaluator with synthetic results
+        run: npm run stress:eval

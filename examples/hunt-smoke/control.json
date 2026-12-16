@@ -1,5 +1,16 @@
 {
-  "defects": [{ "id": "D1", "match": "pager.mjs" }],
+  "defects": [
+    {
+      "id": "D1",
+      "file": "pager.mjs",
+      "anyOf": [
+        "off-by-one", "off by one", "exclusive end", "one too small",
+        "skips the last", "drops the last", "drops its last", "omits the last",
+        "excludes the last", "missing the last", "one fewer", "one less",
+        "too few", "short page", "size - 1", "size-1"
+      ]
+    }
+  ],
   "falseFindings": [
     {
       "id": "F1",

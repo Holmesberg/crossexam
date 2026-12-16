@@ -2,7 +2,7 @@
   "name": "crossexam",
   "version": "0.1.0",
   "private": true,
-  "description": "Claude and Codex cross-examine each other's plans and findings, on your own subscriptions.",
+  "description": "Compare independent agents and cross-review, score their answers and verify behavior.",
   "type": "module",
   "bin": {
     "crossexam": "bin/crossexam.mjs"
@@ -11,7 +11,10 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/engine.test.mjs test/lanes.test.mjs test/cli.test.mjs test/verify.test.mjs test/preserve.test.mjs test/sandbox.test.mjs test/pools.test.mjs test/hunt.test.mjs test/capabilities.test.mjs test/results.test.mjs",
+    "test": "node --test test/engine.test.mjs test/lanes.test.mjs test/cli.test.mjs test/verify.test.mjs test/preserve.test.mjs test/sandbox.test.mjs test/pools.test.mjs test/hunt.test.mjs test/capabilities.test.mjs test/results.test.mjs test/task.test.mjs test/eval.test.mjs test/snapshot.test.mjs test/dogfood.test.mjs",
+    "stress:eval": "node stress/eval.mjs && node stress/hunt-controls.mjs",
+    "demo:eval": "node examples/eval-demo/demo.mjs",
+    "test:browser": "node --test browser/demo.mjs",
     "test:docker": "node --test --test-concurrency=1 test/docker.integration.mjs",
     "stress": "node stress/fuzz.mjs && node stress/chaos.mjs 1 300 && node stress/crash.mjs",
     "stress:live": "node stress/live-claude.mjs"

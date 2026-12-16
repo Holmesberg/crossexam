@@ -57,9 +57,8 @@ const SECTIONS =
   "Summary; Plan (numbered steps, each with its acceptance check); Verification; Risks and unknowns; Needs the owner's decision (numbered questions, each with your recommended answer, so that replying yes accepts it)";
 const STYLE = 'Write plainly and compactly: every sentence carries information, nothing is repeated, and nothing is padded.';
 
-const title = (lane) => (lane === 'claude' ? 'Claude' : 'Codex');
 export const draftOrder = (runId) => (parseInt(sha256(runId).slice(0, 2), 16) % 2 ? ['codex', 'claude'] : ['claude', 'codex']);
-export const legend = (order) => `Draft A was ${title(order[0])}'s and Draft B was ${title(order[1])}'s.`;
+export const legend = (order) => `Draft A was written by ${laneName(order[0])} and Draft B by ${laneName(order[1])}.`;
 
 export function preamble(profile = {}, sources = []) {
   const read = [...(profile.context ?? []), ...sources];
@@ -156,11 +155,15 @@ ${brief}
 
 ${anonymized(drafts, critiques, order)}`;
 
-export const lossPrompt = (context, drafts, critiques, synthesis, order) => `${context}
+export const lossPrompt = (context, brief, drafts, critiques, synthesis, order) => `${context}
 
 # Your task: check a synthesis for losses
 
-The synthesis below merges two drafts and two critiques. Compare it with all four. List every distinct item, finding, risk or caveat that the synthesis dropped or distorted, and every claim it makes that neither source nor the repository supports. A loss that the synthesis's "Left out" section states with a reason is not a loss. Ignore differences of wording. Set complete to true only if nothing material is lost. Return JSON that matches the schema.
+Compare the synthesis with the original brief, both drafts and both critiques. Report missing or distorted requirements even if both drafts missed them or the synthesis explains why it left them out. Also report material findings, risks or caveats that were silently dropped or distorted and unsupported claims. Ignore differences of wording. Set complete to true only if nothing material is lost. Return JSON that matches the schema.
+
+# Original brief
+
+${brief}
 
 # Synthesis
 
@@ -168,15 +171,17 @@ ${synthesis}
 
 ${anonymized(drafts, critiques, order)}`;
 
-export const revisionPrompt = (context, synthesis, losses, drafts, critiques, order) =>
-  neutral(
-    `${context}
+export const revisionPrompt = (context, brief, synthesis, losses, drafts, critiques, order) => `${context}
 
 # Your task: revise the synthesis
 
-A checker compared the synthesis below with the drafts and critiques it merged, and reported the losses listed after it. The drafts and critiques follow the losses, labelled A and B so that neither author is known. Everything you need from them is here, so don't look for them elsewhere. For each loss, check it against these sources and the repository. Integrate each one that holds, or add it to "Left out" with the reason it doesn't. Return the whole revised plan with the same sections. ${STYLE}
+A checker reported the losses below. Check each against the original brief, the drafts and critiques, and the repository. Restore missing requirements even if both drafts overlooked them. Integrate each loss that holds, or add it to "Left out" with the reason it doesn't. Return the whole revised plan with the same sections. ${STYLE}
 
-# Synthesis
+# Original brief
+
+${brief}
+
+${neutral(`# Synthesis
 
 ${synthesis}
 
@@ -184,15 +189,15 @@ ${synthesis}
 
 ${JSON.stringify(losses, null, 2)}
 
-${anonymized(drafts, critiques, order)}`,
-    order,
-  );
+${anonymized(drafts, critiques, order)}`, order)}`;
 
-export function renderLoss(check, checker, order) {
-  const lines = [`# Loss check by ${title(checker)}`, ''];
-  if (!check.losses.length) lines.push(check.complete ? 'Nothing material was lost.' : 'The checker judged the synthesis incomplete but named no loss, so nothing was revised. Compare the synthesis with the drafts yourself.');
+export function renderLoss(check, checker, order, revision = false) {
+  const lines = [`# ${revision ? 'Revision' : 'Initial synthesis'} check by ${laneName(checker)}`, ''];
+  if (!check.losses.length) lines.push(check.complete ? 'Checker verdict — Nothing material was lost.' : 'The checker judged the result incomplete but named no loss. Compare the result with the brief and drafts yourself.');
   else {
-    lines.push(check.complete ? 'Judged complete, with these notes:' : 'Losses reported, and given to the synthesizer to revise:', '');
+    lines.push(check.complete ? 'The checker marked the result complete with these notes.' : revision
+      ? 'These reported losses need human review. No further revision was requested.'
+      : 'The synthesizer received these reported losses for revision.', '');
     lines.push(...check.losses.map((loss) => `- **${loss.kind}**: ${loss.item} (from ${loss.source}). ${loss.why}`));
   }
   return [...lines, '', legend(order), ''].join('\n');
@@ -201,7 +206,7 @@ export function renderLoss(check, checker, order) {
 export default {
   name: 'plan',
   summary: 'Claude and Codex draft independently, critique each other, synthesize one plan, check it for losses, and wait for approval.',
-  async run(ctx, { brief, sources = [] }) {
+  async run(ctx, { brief, sources = [], recheckRevision = false }) {
     if (!brief) throw new Error('The plan workflow needs --brief <file>.');
     const briefText = fs.readFileSync(brief, 'utf8');
     const context = preamble(ctx.profile, sources);
@@ -237,35 +242,50 @@ export default {
       blind: authored,
     });
     const blind = [['synthesis', synthesis]];
-    const loss = await ctx.agent({
-      id: 'loss-check',
+    const check = (id, text) => ctx.agent({
+      id,
       lane: checker,
       role: 'loss-checker',
-      prompt: lossPrompt(context, drafts, critiques, synthesis.text, order),
+      prompt: lossPrompt(context, briefText, drafts, critiques, text, order),
       schema: LOSS_SCHEMA,
       blind: authored,
     });
+    const loss = await check('loss-check', synthesis.text);
     blind.push(['loss-check', loss]);
-    if (!loss.json.complete && loss.json.losses.length) {
+    const revised = !loss.json.complete && loss.json.losses.length > 0;
+    if (revised) {
       synthesis = await ctx.agent({
         id: 'revision',
         lane: lead,
         role: 'reviser',
-        prompt: revisionPrompt(context, synthesis.text, loss.json.losses, drafts, critiques, order),
+        prompt: revisionPrompt(context, briefText, synthesis.text, loss.json.losses, drafts, critiques, order),
         blind: authored,
       });
       blind.push(['revision', synthesis]);
     }
+    // The final checker gets the same original sources and the revision, without the first verdict.
+    const final = revised && recheckRevision ? await check('revision-check', synthesis.text) : null;
+    if (final) blind.push(['revision-check', final]);
     const who = (id) => {
       const step = ctx.run.steps[id];
       return step.lane === step.wanted ? laneName(step.lane) : `${laneName(step.lane)} for ${laneName(step.wanted)}`;
     };
     const seen = blind.map(([id, result]) => `- ${id} (${who(id)}): ${blindnessText(result.blindness)}.`);
+    const authors = order.map(lane => who(`draft-${lane}`));
+    const checks = [renderLoss(loss.json, who('loss-check'), authors)];
+    let scope = 'The loss check covers the initial synthesis. Compare it with the original brief before approving.';
+    if (final) {
+      checks.unshift(renderLoss(final.json, who('revision-check'), authors, true));
+      scope = `${who('revision-check')} checked the revision against the original brief, drafts and critiques. ` +
+        (final.json.complete ? 'Read both assessments before approving.' : 'The checker judged the revision incomplete. Review the outstanding gaps before approving.');
+    } else if (revised) {
+      scope = 'The loss check covered the earlier synthesis. The revision has not been checked again. Compare it with the original brief and the reported losses before approving.';
+    }
     ctx.publish(
       'synthesis.md',
-      `${synthesis.text.trimEnd()}\n\n---\n\n${legend(order)} ${title(lead)} synthesized, and ${title(checker)} checked for losses. These steps saw the drafts only as A and B, and crossexam checked their command logs for the run's files:\n\n${seen.join('\n')}\n`,
+      `${synthesis.text.trimEnd()}\n\n---\n\n${legend(authors)} ${who('synthesis')} synthesized, and ${who('loss-check')} checked for losses. ${scope}\n\nDrafts were labelled A and B. Checks of available command logs follow.\n\n${seen.join('\n')}\n`,
     );
-    ctx.publish('loss-check.md', renderLoss(loss.json, checker, order));
+    ctx.publish('loss-check.md', `${checks.join('\n')}\n${scope}\n\n## Original brief\n\n${briefText}\n`);
     await ctx.gate('plan', { files: ['synthesis.md', 'loss-check.md'] });
     return { synthesis: ctx.file('synthesis.md') };
   },

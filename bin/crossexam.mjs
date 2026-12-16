@@ -13,8 +13,10 @@ import { acquire, appendEvent, createRun, listRuns, loadRun, runDir, saveRun } f
 import { iso, parseJsonLoose, readJson, schemaErrors, writeText } from '../src/util.mjs';
 import { inside, resolvedPath } from '../src/verify-policy.mjs';
 import { workflows } from '../src/workflows/index.mjs';
+import { TASK_STRATEGIES } from '../src/workflows/task.mjs';
+import { evaluate, packet } from '../src/eval/files.mjs';
 
-const HELP = `crossexam: Claude and Codex cross-examine each other's plans and findings, on your own subscriptions.
+const HELP = `crossexam: run independent agents, compare reviews and verify results.
 
 Usage:
   crossexam run <workflow> [options]    Start a run. Workflows: ${Object.keys(workflows).join(', ')}
@@ -29,6 +31,8 @@ Usage:
                                         capability manifest; exits non-zero when the manifest is invalid,
                                         or when --cwd <dir> lacks a check's file
   crossexam lanes                       Check which agent command lines are signed in
+  crossexam packet <suite> <sample>     Print a grading packet for a saved result (no agents)
+  crossexam eval <suite>                Score saved runs and compare matched trials (no agents)
 
 Exit codes of run and resume: 0 done, 1 failed, 3 waiting for approval, 4 waiting for a host, 5 paused by a budget or a
 usage limit. lanes exits 1 when a command line is unavailable.
@@ -38,7 +42,12 @@ Options:
   --profile <file>    Profile JSON (default: ./crossexam.json when present)
   --cwd <dir>         Where agents work (default: the current directory)
   --add-dir <dir>     Another folder agents may read (repeatable)
-  --brief <file>      The brief for the plan workflow
+  --brief <file>      The brief for task or plan
+  --strategy <name>   Task or hunt: ${TASK_STRATEGIES.join(', ')}.
+                      Task defaults to single. Hunt defaults to scripted (the original workflow).
+  --lead <lane>       Primary agent for task or hunt (claude or codex, default claude)
+  --recheck-revision  Plan: independently check a revision once more before approval
+  --snapshot          Fingerprint benchmark inputs before and after a task, plan or hunt
   --source <file>     A file agents read first (repeatable)
   --repo <dir>        Application Git repository for verify or preserve
   --baseline <id>     Commit supplying preserve's pack and frozen tests
@@ -73,6 +82,10 @@ const { values: options, positionals } = parseArgs({
     cwd: { type: 'string' },
     'add-dir': { type: 'string', multiple: true },
     brief: { type: 'string' },
+    strategy: { type: 'string' },
+    lead: { type: 'string' },
+    'recheck-revision': { type: 'boolean' },
+    snapshot: { type: 'boolean' },
     source: { type: 'string', multiple: true },
     repo: { type: 'string' },
     candidate: { type: 'string' },
@@ -146,6 +159,10 @@ function summarize(run) {
   if (run.state === 'failed') console.log(run.error?.split('\n')[0]);
   if (run.output?.findings && run.state === 'done') console.log(`Findings: ${run.output.findings} (${run.output.surviving} surviving, ${run.output.rejected} rejected, control ${run.output.control})${run.output.sameFamily ? `. ${run.output.sameFamily} were hunted and judged by the same model family, so they had no cross-check` : ''}`);
   if (run.output?.evidence && run.state === 'done') console.log(`Evidence: ${run.output.evidence}`);
+  if (run.output?.findings && run.state === 'done') {
+    if (run.output.strategy !== 'scripted') console.log('All discoveries were kept, including disputed or unreviewed claims.');
+    if (run.output.control === 'passed') console.log('Control matched diagnosis text. Witnesses are unverified.');
+  }
   if (run.output?.browser === 'unproven' && run.state === 'done') console.log('crossexam did not check that a browser made the screenshots. Open them before relying on this pass.');
   if (run.workflow === 'preserve' && ['done', 'awaiting_approval'].includes(run.state)) {
     console.log(fs.readFileSync(path.join(runDir(state, run.id), 'preservation.md'), 'utf8'));
@@ -180,9 +197,26 @@ if (options.help || !command) {
 }
 
 switch (command) {
+  case 'packet':
+  case 'eval': {
+    if (rest.length !== (command === 'packet' ? 2 : 1)) fail(`Usage: crossexam ${command} <suite.json>${command === 'packet' ? ' <sample>' : ''}`);
+    const report = command === 'packet' ? packet(...rest) : evaluate(rest[0]);
+    console.log(JSON.stringify(report, null, 2));
+    if (report.gate === 'failed') process.exitCode = 1;
+    break;
+  }
   case 'run': {
     const name = rest[0];
     if (!workflows[name]) fail(`Unknown workflow "${name}". Workflows: ${Object.keys(workflows).join(', ')}.`);
+    if (options.strategy !== undefined || options.lead !== undefined) {
+      if (!['task', 'hunt'].includes(name)) fail('--strategy and --lead apply to task and hunt.');
+      if (options.strategy !== undefined && !(TASK_STRATEGIES.includes(options.strategy) || (name === 'hunt' && options.strategy === 'scripted'))) fail('Unknown strategy for ' + name + '. See --help.');
+      if (options.lead !== undefined && !['claude', 'codex'].includes(options.lead)) fail('--lead is claude or codex.');
+    }
+    if (name === 'task' && !options.brief) fail('Task needs --brief <file>.');
+    if (options['recheck-revision'] && name !== 'plan') fail('--recheck-revision applies to plan.');
+    if (options.snapshot && !['task','plan','hunt'].includes(name)) fail('--snapshot applies to task, plan and hunt.');
+    if (name === 'hunt' && options.slices && options.target) fail('Use either --slices or --target for hunt.');
     const { file, profile } = profileFor(options.profile);
     if (options.synthesizer && !['claude', 'codex'].includes(options.synthesizer)) fail('--synthesizer is claude or codex.');
     if (name === 'verify' || name === 'preserve') {
@@ -196,9 +230,12 @@ switch (command) {
       if (inside(repo, directory) || inside(directory, repo)) fail('Verification state must be outside the application repository.');
     }
     const spec = {
+      snapshot: options.snapshot,
       cwd: path.resolve(options.cwd ?? '.'),
       addDirs: (options['add-dir'] ?? []).map((directory) => path.resolve(directory)),
       inputs: {
+        strategy: options.strategy, lead: options.lead,
+        recheckRevision: options['recheck-revision'],
         brief: options.brief ? path.resolve(options.brief) : undefined,
         sources: (options.source ?? []).map((source) => path.resolve(source)),
         ...(name === 'preserve' && {
@@ -219,6 +256,9 @@ switch (command) {
     };
     // Claude reads only the working folder and added folders, so anything else it is told to read must be refused here, not skipped in silence.
     const reach = [spec.cwd, ...spec.addDirs].map(resolvedPath);
+    if (options.snapshot && (spec.addDirs.length || inside(reach[0], resolvedPath(state)) && !inside(path.join(reach[0], '.crossexam'), resolvedPath(state)))) {
+      fail('For --snapshot omit --add-dir and keep state outside the fixture or under its .crossexam folder.');
+    }
     for (const file of [...spec.inputs.sources, ...(spec.inputs.targets ?? [])]) {
       if (!reach.some((folder) => inside(folder, resolvedPath(file)))) fail(`${file} is outside the working folder, where agents can't be relied on to read it. Add its folder with --add-dir, or set --cwd.`);
     }
@@ -301,6 +341,7 @@ switch (command) {
   }
   case 'approve': {
     const { run } = open(rest[0], 5000);
+    if (run.snapshotMismatch || (run.spec.snapshot && run.state === 'failed')) fail('The benchmark failed. Start a fresh run before approving.');
     const dir = runDir(state, run.id);
     const waiting = (gate) => gate && (gate.status === 'awaiting' || changedGateFiles(dir, gate).length);
     const gate = options.gate ?? Object.keys(run.gates).find((name) => waiting(run.gates[name]));
