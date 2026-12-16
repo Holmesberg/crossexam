@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { exchanges } from '../src/workflows/exchange.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,6 +46,7 @@ Options:
   --brief <file>      The brief for task or plan
   --strategy <name>   Task or hunt: ${TASK_STRATEGIES.join(', ')}.
                       Task defaults to single. Hunt defaults to scripted (the original workflow).
+  --rounds <n>        Hunt exchanges (1–12): reinvestigate, collaborate or private-followup
   --lead <lane>       Primary agent for task or hunt (claude or codex, default claude)
   --recheck-revision  Plan: independently check a revision once more before approval
   --snapshot          Fingerprint benchmark inputs before and after a task, plan or hunt
@@ -83,6 +85,7 @@ const { values: options, positionals } = parseArgs({
     'add-dir': { type: 'string', multiple: true },
     brief: { type: 'string' },
     strategy: { type: 'string' },
+    rounds: { type: 'string' },
     lead: { type: 'string' },
     'recheck-revision': { type: 'boolean' },
     snapshot: { type: 'boolean' },
@@ -210,11 +213,13 @@ switch (command) {
     if (!workflows[name]) fail(`Unknown workflow "${name}". Workflows: ${Object.keys(workflows).join(', ')}.`);
     if (options.strategy !== undefined || options.lead !== undefined) {
       if (!['task', 'hunt'].includes(name)) fail('--strategy and --lead apply to task and hunt.');
-      if (options.strategy !== undefined && !(TASK_STRATEGIES.includes(options.strategy) || (name === 'hunt' && options.strategy === 'scripted'))) fail('Unknown strategy for ' + name + '. See --help.');
+      if (options.strategy !== undefined && !(TASK_STRATEGIES.includes(options.strategy) || (name === 'hunt' && ['scripted', ...exchanges].includes(options.strategy)))) fail('Unknown strategy for ' + name + '. See --help.');
       if (options.lead !== undefined && !['claude', 'codex'].includes(options.lead)) fail('--lead is claude or codex.');
     }
     if (name === 'task' && !options.brief) fail('Task needs --brief <file>.');
     if (options['recheck-revision'] && name !== 'plan') fail('--recheck-revision applies to plan.');
+    if (options.rounds !== undefined && (name !== 'hunt' || !exchanges.includes(options.strategy) ||
+        !/^(?:[1-9]|1[0-2])$/.test(options.rounds))) fail('--rounds requires an exchange strategy and an integer from 1 to 12.');
     if (options.snapshot && !['task','plan','hunt'].includes(name)) fail('--snapshot applies to task, plan and hunt.');
     if (name === 'hunt' && options.slices && options.target) fail('Use either --slices or --target for hunt.');
     const { file, profile } = profileFor(options.profile);
@@ -242,6 +247,7 @@ switch (command) {
           repo: path.resolve(options.repo), baseline: options.baseline, candidate: options.candidate, pack: options.pack,
         }),
         ...(name === 'hunt' && {
+          ...(options.rounds && { rounds: Number(options.rounds) }),
           targets: (options.target ?? []).map((target) => path.resolve(options.cwd ?? '.', target)),
           slicesFile: options.slices && path.resolve(options.slices),
           controlFile: options.control && path.resolve(options.control),

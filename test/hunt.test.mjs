@@ -304,3 +304,65 @@ test('controls refuse empty patterns, ambiguous text, normalized duplicate IDs a
   assert.equal(run.state, 'failed');
   assert.equal(calls.length, 0);
 });
+
+const note = { kind: 'verification', text: 'Run a separate check', evidence: ['a.js'] };
+const turn = (findings = []) => ({ findings, messages: [note, note], done: true });
+
+test('simultaneous exchange and private control differ only in peer visibility', async () => {
+  for (const strategy of ['reinvestigate', 'private-followup']) {
+    const w = await simulate(strategy, { answer: (step, lane) => step.id.startsWith('hunt-exchange')
+      ? turn([real]) : { findings: [{ ...real, title: lane + '-seed' }] } });
+    assert.equal(w.run.state, 'done', w.run.error);
+    assert.equal(w.calls.length, 4);
+    for (const step of w.calls.slice(2)) {
+      assert.ok(step.prompt.includes(step.lane + '-seed'));
+      assert.equal(step.prompt.includes((step.lane === 'codex' ? 'claude' : 'codex') + '-seed'), strategy === 'reinvestigate');
+      assert.ok(!step.prompt.includes(note.text));
+    }
+    assert.equal(w.report().raw.length, 4);
+    assert.equal(w.report().communication.verification.length, 2);
+    assert.ok(w.report().communication.verification.every(r => r.status === 'pending'));
+  }
+});
+
+test('interrupted exchanges survive a budget pause, a failed call and resume without duplicate deliveries', async () => {
+  const w = workspace();
+  w.run.spec.inputs = { strategy: 'collaborate' };
+  const calls = [];
+  let interrupt = true;
+  const lane = { available: async () => ({ ok: true }), async run(step) {
+    calls.push(step);
+    if (interrupt && step.id === 'hunt-exchange-1-codex') {
+      interrupt = false;
+      return { ok: false, error: 'offline' };
+    }
+    return { ok: true, json: step.id.startsWith('hunt-exchange') ? turn([real]) :
+      { findings: [{ ...real, title: step.id + '-seed' }], messages: [], done: false } };
+  } };
+  const resume = maxAgents => execute({ state: w.state, run: w.run, workflow: hunt,
+    lanes: { claude: lane, codex: lane }, profile: { budget: { maxAgents } } });
+  assert.equal((await resume(3)).state, 'paused_budget');
+  const history = () => JSON.parse(fs.readFileSync(path.join(runDir(w.state, w.run.id), 'communication.json'), 'utf8'));
+  assert.equal(history().events.length, 3);
+  assert.equal(history().state, 'in-progress');
+  assert.equal((await resume(6)).state, 'failed');
+  assert.equal(history().events.length, 3);
+  assert.equal((await resume(6)).state, 'done', w.run.error);
+  assert.equal(history().state, 'both-done');
+  assert.equal(calls.length, 5);
+  assert.ok(calls.slice(0,2).every(c => !c.prompt.includes('seed')));
+  assert.equal(calls[3].prompt, calls[4].prompt);
+  assert.equal(calls[4].prompt.split(note.text).length, 2);
+  assert.equal(history().events.length, 4);
+  assert.equal(findings(w).raw.length, 4);
+  assert.equal(w.run.steps['hunt-exchange-1-codex'].attempts[0].status, 'failed');
+});
+
+test('round caps preserve disagreement and full-target exchanges refuse slices', async () => {
+  const w = await simulate('collaborate', { answer: () => ({ ...turn(), done: false }) });
+  assert.equal(w.run.state, 'done', w.run.error);
+  assert.equal(w.report().communication.state, 'round-limit');
+  assert.equal(w.report().communication.events.length, 8);
+  assert.equal(w.report().communication.verification.length, 2);
+  assert.equal((await simulate('collaborate', { slices: [] })).run.state, 'failed');
+});

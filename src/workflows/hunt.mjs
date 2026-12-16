@@ -1,3 +1,4 @@
+import { exchanges, exchange, exchangeSchema, opening } from './exchange.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { otherLane } from '../lanes/index.mjs';
@@ -230,7 +231,7 @@ function assignments(slices, strategy, lead) {
   return slices.flatMap((slice, index) => {
     const name = step(slice.name);
     if (strategy === 'scripted') return [{ slice, key: name, lane: lanes[index % 2] }];
-    if (strategy === 'independent' || strategy === 'critique') {
+    if (strategy === 'independent' || strategy === 'critique' || exchanges.includes(strategy)) {
       return [lead, otherLane(lead)].map((lane) => ({ slice, key: `${name}-${lane}`, lane }));
     }
     const first = { slice, key: `${name}-${lead}`, lane: lead };
@@ -241,8 +242,14 @@ function assignments(slices, strategy, lead) {
 export default {
   name: 'hunt',
   summary: 'Investigate defects with one model, independent models, or cross-review. Preserve the reports before filtering.',
-  async run(ctx, { targets = [], slicesFile, controlFile, strategy = 'scripted', lead = 'claude', sources = [] }) {
-    if (strategy !== 'scripted' && !TASK_STRATEGIES.includes(strategy)) throw new Error('Unknown hunt strategy.');
+  async run(ctx, { targets = [], slicesFile, controlFile, strategy = 'scripted', rounds, lead = 'claude', sources = [] }) {
+    const shared = exchanges.includes(strategy);
+    const early = strategy === 'collaborate';
+    if (shared && slicesFile) throw new Error('Exchange strategies need a complete target.');
+    if (rounds !== undefined && (!shared || !Number.isInteger(rounds) || rounds < 1 || rounds > 12)) {
+      throw new Error('Use 1 to 12 rounds with an exchange strategy.');
+    }
+    if (!shared && strategy !== 'scripted' && !TASK_STRATEGIES.includes(strategy)) throw new Error('Unknown hunt strategy.');
     if (!lanes.includes(lead)) throw new Error('Hunt lead must be claude or codex.');
     const scripted = strategy === 'scripted';
     const review = scripted || strategy === 'critique';
@@ -265,11 +272,12 @@ export default {
     const context = scripted ? preamble(ctx.profile, sources) : openContext(ctx.profile, sources);
 
     const jobs = assignments(slices, strategy, lead);
+    const basePrompt = slice => discoveryPrompt(context, slice, strategy === 'minimal');
     const hunted = await ctx.parallel(jobs.map(({ slice, key, lane }) => () =>
       ctx.agent({
         id: `hunt-${key}`, lane, role: 'hunter',
-        prompt: scripted ? hunterPrompt(context, slice) : discoveryPrompt(context, slice, strategy === 'minimal'),
-        schema: scripted ? FINDINGS_SCHEMA : OPEN_SCHEMA, blind: !scripted,
+        prompt: scripted ? hunterPrompt(context, slice) : early ? opening(basePrompt(slice)) : basePrompt(slice),
+        schema: scripted ? FINDINGS_SCHEMA : early ? exchangeSchema(OPEN_SCHEMA) : OPEN_SCHEMA, blind: !scripted,
       })));
     // A silent lane still matters when measuring what the other lane added.
     const discovery = jobs.map(({ slice, key, lane }, index) => ({
@@ -282,7 +290,11 @@ export default {
       }));
     });
     // Review can pause, fail or exhaust the remaining budget. Keep discovery independent.
-    writeJson(ctx.file('raw-findings.json'), { strategy, slices, discovery, raw });
+    let communication;
+    if (shared) {
+      communication = await exchange(ctx, { jobs, hunted, strategy, rounds: rounds ?? (early ? 3 : 1),
+        prompt: basePrompt(slices[0]), schema: OPEN_SCHEMA, raw, discovery, slices });
+    } else writeJson(ctx.file('raw-findings.json'), { strategy, slices, discovery, raw });
 
     const candidates = [];
     const rejected = [];
@@ -324,7 +336,7 @@ export default {
     const judged = control && { ...judgeControl(control, surviving, rejected), defects: control.defects.length, falseFindings: control.falseFindings.length };
     const result = {
       generatedAt: new Date().toISOString(),
-      strategy, slices, discovery, raw, classifications, surviving, rejected,
+      strategy, slices, discovery, raw, ...(communication && { communication }), classifications, surviving, rejected,
       sameFamily: records.filter((finding) => finding.sameFamily).length,
       control: judged ?? { status: 'not run', note: 'No control file: nothing shows this hunt can find a known defect or refuse a known false one.' },
     };
