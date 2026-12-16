@@ -1,10 +1,15 @@
-# What did a second reader add?
+# Six misses in eight historical controls
 
 [CrossExam](../README.md) · Field study 01 · 16 December 2026 · [Engine revision](https://github.com/Holmesberg/crossexam/tree/2d85abb)
 
-**Both readers found something the other missed.** Across four completed hunts on one private application, independent checks supported 41 distinct failure mechanisms. Four came only from Claude, 35 only from Codex and two from both. The one completed round of cross-review took another eight minutes. It disputed one claim whose behavior was reproducible but whose intended semantics were unclear.
+Two pairs independently searched the only eligible snapshot. Together they recovered **two of eight** historical behaviors. Across all five pairs the hunters also reported 45 distinct verified failure mechanisms. These numbers answer different questions.
 
-![41 verified mechanisms across 88 reports from four completed hunts. Codex only 35, both 2, Claude only 4.](field-study.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="field-study-dark.svg">
+  <img src="field-study.svg" alt="B1 recovered one of eight and B2 recovered two. Six controls were absent from all initial reports." width="100%">
+</picture>
+
+[Open the explorer locally](index.html) · [Full protocol](../docs/study.md)
 
 ## Recalculate the results
 
@@ -57,6 +62,8 @@ Eight behaviors had a demonstrated failing revision and a passing counterpart. A
 | B2, before the interrupted review | 2 of 8 | 6 |
 
 B1’s hit also appeared in B2. **The union is 2 of 8.** Most reports concerned other behavior, so a long list of findings did not imply high recall on these controls. The control set is small and concentrated in one subsystem. No absolute recall estimate is available for the rest of the application.
+
+All six misses occurred before review. One lane returned relevant code in both passes for every miss. The other lane gave no per-file trace. A returned excerpt tells us nothing about whether an agent understood the causal link. Nearby symptoms, temporal boundaries and assumed product policies need separate labels. Some later fixes changed what users could expect from the product. Treat this as retrospective rediscovery, with no post hoc adjustment to the denominator.
 
 ## What review changed
 

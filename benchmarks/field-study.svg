@@ -1,46 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 352" width="1000" height="352" role="img" aria-labelledby="title desc">
-  <title id="title">What did each reader contribute?</title>
-  <desc id="desc">Four completed hunts returned 88 reports. Independent evidence supported 65 of them, covering 41 distinct mechanisms. Codex alone found 35, both readers found 2, Claude alone found 4. A fifth hunt stopped during review and is excluded.</desc>
-  <style>
-    text { font-family: Arial, Helvetica, sans-serif; fill: #f6f8fc }
-    .meta { font-family: 'Courier New', monospace; font-size: 15px; font-weight: 700; letter-spacing: 1.6px; fill: #9eb3cc }
-    .heading { font-size: 34px; font-weight: 700; letter-spacing: -0.8px }
-    .label { font-size: 19px; fill: #d6e1ed }
-    .count { font-size: 30px; font-weight: 700 }
-    .foot { font-size: 16px; fill: #b5c5da }
-  </style>
-  <defs>
-    <pattern id="codex" width="22" height="48" patternUnits="userSpaceOnUse" x="50">
-      <rect width="18" height="48" rx="4" fill="#63e2c8"/>
-    </pattern>
-    <pattern id="both" width="22" height="48" patternUnits="userSpaceOnUse" x="50">
-      <rect width="18" height="48" rx="4" fill="#edf2ff"/>
-    </pattern>
-    <pattern id="claude" width="22" height="48" patternUnits="userSpaceOnUse" x="50">
-      <rect width="18" height="48" rx="4" fill="#ffb581"/>
-    </pattern>
-  </defs>
-  <rect width="1000" height="352" rx="16" fill="#101c2d"/>
-  <text x="50" y="43" class="meta">FIELD STUDY / 01</text>
-  <text x="948" y="43" text-anchor="end" class="meta">4 COMPLETED HUNTS · 88 REPORTS</text>
-  <text x="49" y="98" class="heading">41 distinct failure mechanisms verified</text>
-  <g transform="translate(0 128)">
-    <rect x="50" width="770" height="48" fill="url(#codex)"/>
-    <rect x="820" width="44" height="48" fill="url(#both)"/>
-    <rect x="864" width="88" height="48" fill="url(#claude)"/>
-  </g>
-  <g transform="translate(50 216)">
-    <circle r="6" cx="6" cy="0" fill="#63e2c8"/>
-    <text class="count" x="25" y="10">35</text>
-    <text x="70" y="7" class="label">Codex only</text>
-    <circle r="6" cx="355" cy="0" fill="#edf2ff"/>
-    <text class="count" x="374" y="10">2</text>
-    <text x="402" y="7" class="label">Both readers</text>
-    <circle r="6" cx="727" cy="0" fill="#ffb581"/>
-    <text class="count" x="746" y="10">4</text>
-    <text x="774" y="7" class="label">Claude only</text>
-  </g>
-  <path stroke="#33455a" d="M50 260H948"/>
-  <text x="50" y="292" class="foot">Each mark represents one verified mechanism across the completed runs. Repeated reports count once.</text>
-  <text x="50" y="320" class="foot">The fifth hunt stopped during review. Its 22 reports are analyzed separately.</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 710" width="1080" height="710" role="img" aria-label="Two of eight known behaviors rediscovered. Five discovery pairs returned 110 reports, 84 verified, 45 distinct mechanisms.">
+<title>Two of eight known behaviors rediscovered. Five discovery pairs returned 110 reports, 84 verified, 45 distinct mechanisms.</title>
+<rect width="1080" height="710" fill="#f6f5ef"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#141d28"><text x="38" y="44" font-size="18" font-weight="600" letter-spacing="0.6" fill="#164bcd" font-family="Consolas, Courier New, monospace">01    /    FIELD STUDY</text>
+<text x="797" y="44" font-size="18" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">HISTORICAL TARGET   B</text>
+<path stroke="#cbd0cf" stroke-width="1.4" d="M38 65h1004"/>
+<text x="34" y="175" font-size="111" font-weight="700" letter-spacing="-6" fill="#141d28" >2 of 8</text>
+<text x="361" y="121" font-size="40" font-weight="700" letter-spacing="-1.4" fill="#141d28" >Six known behaviors escaped</text>
+<text x="361" y="166" font-size="40" font-weight="700" letter-spacing="-1.4" fill="#141d28" >both discovery runs.</text>
+<text x="39" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">DISCOVERY</text>
+<text x="315" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">01</text>
+<text x="401" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">02</text>
+<text x="487" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">03</text>
+<text x="573" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">04</text>
+<text x="659" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">05</text>
+<text x="745" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">06</text>
+<text x="831" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">07</text>
+<text x="917" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">08</text>
+<text x="974" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#495969" font-family="Consolas, Courier New, monospace">HITS</text>
+<text x="39" y="281" font-size="23" font-weight="500" letter-spacing="-0.4" fill="#141d28" >B1   Independent</text>
+<rect x="290" y="245" width="72" height="54" fill="#eaece9"/>
+<path d="M315 272h22" stroke="#495969" stroke-width="3"/><rect x="376" y="245" width="72" height="54" fill="#164bcd"/>
+<path d="M400 272l8 8 17-18" fill="none" stroke="#f6f5ef" stroke-width="5"/><rect x="462" y="245" width="72" height="54" fill="#eaece9"/>
+<path d="M487 272h22" stroke="#495969" stroke-width="3"/><rect x="548" y="245" width="72" height="54" fill="#eaece9"/>
+<path d="M573 272h22" stroke="#495969" stroke-width="3"/><rect x="634" y="245" width="72" height="54" fill="#eaece9"/>
+<path d="M659 272h22" stroke="#495969" stroke-width="3"/><rect x="720" y="245" width="72" height="54" fill="#eaece9"/>
+<path d="M745 272h22" stroke="#495969" stroke-width="3"/><rect x="806" y="245" width="72" height="54" fill="#eaece9"/>
+<path d="M831 272h22" stroke="#495969" stroke-width="3"/><rect x="892" y="245" width="72" height="54" fill="#eaece9"/>
+<path d="M917 272h22" stroke="#495969" stroke-width="3"/><text x="985" y="282" font-size="28" font-weight="700" letter-spacing="0" fill="#141d28" >1</text>
+<text x="39" y="349" font-size="23" font-weight="500" letter-spacing="-0.4" fill="#141d28" >B2   Before critique</text>
+<rect x="290" y="313" width="72" height="54" fill="#eaece9"/>
+<path d="M315 340h22" stroke="#495969" stroke-width="3"/><rect x="376" y="313" width="72" height="54" fill="#164bcd"/>
+<path d="M400 340l8 8 17-18" fill="none" stroke="#f6f5ef" stroke-width="5"/><rect x="462" y="313" width="72" height="54" fill="#eaece9"/>
+<path d="M487 340h22" stroke="#495969" stroke-width="3"/><rect x="548" y="313" width="72" height="54" fill="#164bcd"/>
+<path d="M572 340l8 8 17-18" fill="none" stroke="#f6f5ef" stroke-width="5"/><rect x="634" y="313" width="72" height="54" fill="#eaece9"/>
+<path d="M659 340h22" stroke="#495969" stroke-width="3"/><rect x="720" y="313" width="72" height="54" fill="#eaece9"/>
+<path d="M745 340h22" stroke="#495969" stroke-width="3"/><rect x="806" y="313" width="72" height="54" fill="#eaece9"/>
+<path d="M831 340h22" stroke="#495969" stroke-width="3"/><rect x="892" y="313" width="72" height="54" fill="#eaece9"/>
+<path d="M917 340h22" stroke="#495969" stroke-width="3"/><text x="985" y="350" font-size="28" font-weight="700" letter-spacing="0" fill="#141d28" >2</text>
+<text x="39" y="417" font-size="23" font-weight="700" letter-spacing="-0.4" fill="#141d28" >Union</text>
+<rect x="290" y="381" width="72" height="54" fill="#eaece9"/>
+<path d="M315 408h22" stroke="#b9361a" stroke-width="3"/><rect x="376" y="381" width="72" height="54" fill="#164bcd"/>
+<path d="M400 408l8 8 17-18" fill="none" stroke="#f6f5ef" stroke-width="5"/><rect x="462" y="381" width="72" height="54" fill="#eaece9"/>
+<path d="M487 408h22" stroke="#b9361a" stroke-width="3"/><rect x="548" y="381" width="72" height="54" fill="#164bcd"/>
+<path d="M572 408l8 8 17-18" fill="none" stroke="#f6f5ef" stroke-width="5"/><rect x="634" y="381" width="72" height="54" fill="#eaece9"/>
+<path d="M659 408h22" stroke="#b9361a" stroke-width="3"/><rect x="720" y="381" width="72" height="54" fill="#eaece9"/>
+<path d="M745 408h22" stroke="#b9361a" stroke-width="3"/><rect x="806" y="381" width="72" height="54" fill="#eaece9"/>
+<path d="M831 408h22" stroke="#b9361a" stroke-width="3"/><rect x="892" y="381" width="72" height="54" fill="#eaece9"/>
+<path d="M917 408h22" stroke="#b9361a" stroke-width="3"/><text x="985" y="418" font-size="28" font-weight="700" letter-spacing="0" fill="#141d28" >2</text>
+<path stroke="#cbd0cf" stroke-width="1.4" d="M38 469h1004"/>
+<text x="39" y="503" font-size="18" font-weight="600" letter-spacing="0.6" fill="#164bcd" font-family="Consolas, Courier New, monospace">ALL FIVE DISCOVERY PAIRS     /     THREE TARGETS</text>
+<text x="37" y="580" font-size="70" font-weight="700" letter-spacing="-3" fill="#141d28" >110</text>
+<text x="39" y="615" font-size="24" font-weight="500" letter-spacing="-0.4" fill="#495969" >raw reports</text>
+<text x="374" y="580" font-size="70" font-weight="700" letter-spacing="-3" fill="#141d28" >84</text>
+<text x="376" y="615" font-size="24" font-weight="500" letter-spacing="-0.4" fill="#495969" >verified reports</text>
+<text x="714" y="580" font-size="70" font-weight="700" letter-spacing="-3" fill="#141d28" >45</text>
+<text x="716" y="615" font-size="24" font-weight="500" letter-spacing="-0.4" fill="#495969" >distinct mechanisms</text>
+<path stroke="#cbd0cf" stroke-width="1.4" d="M38 643h1004"/>
+<text x="39" y="679" font-size="22" font-weight="400" letter-spacing="0" fill="#495969" >Only B had the eight controls. B2 discovery finished before review was interrupted.</text>
+</g></svg>

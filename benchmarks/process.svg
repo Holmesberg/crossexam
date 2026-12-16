@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 275" width="1080" height="275" role="img" aria-label="Freeze inputs, preserve raw results, optionally exchange or review, then independently verify.">
+<title>Freeze inputs, preserve raw results, optionally exchange or review, then independently verify.</title>
+<rect width="1080" height="275" fill="#f6f5ef"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#141d28"><text x="35" y="43" font-size="18" font-weight="600" letter-spacing="0.6" fill="#164bcd" font-family="Consolas, Courier New, monospace">02    /    ONE TARGET, TWO RECORDS</text>
+<path stroke="#cbd0cf" stroke-width="1.4" d="M35 65h1010"/>
+<text x="36" y="130" font-size="35" font-weight="700" letter-spacing="-1" fill="#141d28" >Frozen input</text>
+<text x="36" y="168" font-size="23" font-weight="400" letter-spacing="0" fill="#495969" >Same brief + files</text>
+<text x="389" y="130" font-size="35" font-weight="700" letter-spacing="-1" fill="#141d28" >Raw claims</text>
+<text x="389" y="168" font-size="23" font-weight="400" letter-spacing="0" fill="#495969" >Saved before review</text>
+<text x="757" y="130" font-size="35" font-weight="700" letter-spacing="-1" fill="#141d28" >Evidence</text>
+<text x="757" y="168" font-size="23" font-weight="400" letter-spacing="0" fill="#495969" >Tests + blinded labels</text>
+<path d="M295 121h55m-12-12 12 12-12 12" stroke="#164bcd" fill="none" stroke-width="3"/><path d="M659 121h55m-12-12 12 12-12 12" stroke="#164bcd" fill="none" stroke-width="3"/><path d="M480 190v39h60" fill="none" stroke="#b9361a" stroke-width="2"/><text x="554" y="236" font-size="18" font-weight="600" letter-spacing="0.6" fill="#b9361a" font-family="Consolas, Courier New, monospace">OPTIONAL   /   CRITIQUE OR EXCHANGE</text>
+</g></svg>

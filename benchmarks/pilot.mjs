@@ -97,6 +97,10 @@ if (process.argv.includes('--json')) {
     scope: id + (complete ? '' : ' *'), ...counts,
   }));
   console.table([...rows, { scope: 'Completed', ...report.completedOnly }, { scope: 'All discovery', ...report.allDiscovery }]);
+  const eligible = report.trials.filter(t => t.controls);
+  const hits = new Set(eligible.flatMap(t => t.controls.hits));
+  console.log('Target B across both discovery runs:', hits.size, 'of', eligible[0].controls.eligible,
+    'behaviors found,', eligible[0].controls.eligible - hits.size, 'missed before review.');
   console.log('The first four counts are reports. The remaining counts are distinct verified mechanisms.');
   console.log('* Incomplete review. Included only in all-discovery totals and usage.');
   for (const t of report.trials) {

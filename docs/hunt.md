@@ -1,5 +1,7 @@
 # Compare defect discovery and review
 
+[Experimental exchanges](study.md) add `reinvestigate`, `collaborate` and `private-followup` for whole targets. These keep all original reports.
+
 Use the same target for both agents to measure what a second reader adds. These commands start models on the configured subscriptions. Each invocation creates a new run.
 
 ```sh

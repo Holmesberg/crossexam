@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What slipped through? · CrossExam field study 01</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5ef;--ink:#141d28;--soft:#4c5b68;--edge:#c5cac8;--blue:#164bcd;--red:#b9361a;--panel:#e9ebe7}
+@media(prefers-color-scheme:dark){:root{--bg:#10161f;--ink:#f2f1ea;--soft:#a9b7c6;--edge:#394552;--blue:#78adff;--red:#ff896b;--panel:#19222f}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--ink);font:17px/1.45 Arial,sans-serif;margin:0}main{max-width:1100px;margin:auto;padding:25px 4% 60px}
+header,nav,.strip,.score{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px}
+header{border-bottom:1.5px solid;padding-bottom:18px}strong{font-size:25px;letter-spacing:-1.3px}img{vertical-align:middle;width:34px;margin:0 10px 4px 0}
+small,button,th,.cell,.tag{font:600 14px/1.5 Consolas,monospace;letter-spacing:.04em}small,.tag{color:var(--blue)}h1{font-size:clamp(42px,6vw,74px);letter-spacing:-.06em;line-height:1.02;margin:38px 0 12px}p{max-width:76ch;color:var(--soft);margin:12px 0 22px}button{border:1px solid var(--edge);border-radius:3px;padding:9px 14px;color:inherit;cursor:pointer;background:transparent}button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}button:hover,a:hover{outline:2px solid var(--blue);outline-offset:2px}nav{justify-content:start;gap:6px}input{accent-color:var(--blue);width:17px;height:17px;vertical-align:middle}label{font-size:15px}
+.score{border-block:1px solid var(--edge);margin:22px auto 0;padding:23px 0 28px;display:grid;grid-template-columns:1.3fr repeat(3,1fr)}
+b{display:block;font-size:clamp(40px,6vw,74px);line-height:1.1;letter-spacing:-.06em}.score>div:first-child b{color:var(--blue)}
+h2{font-size:25px;letter-spacing:-.8px;margin:26px 0 10px}.grid{display:grid;grid-template-columns:1.35fr repeat(8,1fr);align-items:center;gap:6px;text-align:center}.cell{padding:12px 0;background:var(--panel);font-size:18px}.hit{background:var(--blue);color:var(--bg)}.miss{color:var(--red)}.left{text-align:left;font-weight:bold}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}th,td{white-space:nowrap;padding:10px 8px;border-bottom:1px solid var(--edge)}th{color:var(--soft)}tr :first-child{text-align:left;padding-left:0}a{color:var(--blue)}footer{border-top:1px solid var(--edge);padding-top:15px}#detail{min-height:2em}#matrix{margin-top:12px}
+@media(max-width:680px){.score{grid-template-columns:repeat(2,1fr)}small,.tag{font-size:12px}.grid{gap:3px;font-size:13px}nav{width:100%;gap:4px}button{padding:7px 6px;flex:auto;font-size:12px}body{font-size:16px}.cell{font-size:15px}header{gap:6px}}
+</style></head><body><main>
+<header><strong><picture><source media="(prefers-color-scheme: dark)" srcset="mark-dark.svg"><img src="mark.svg" alt=""></picture>CrossExam</strong><small>FIELD STUDY 01 &nbsp; / &nbsp; 16 DEC 2026</small></header>
+<h1>What slipped through?</h1>
+<p>Five pairs of agents searched three targets. Only target B contained the eight historical behaviors. Change the sample or apply a reviewer veto to see which discoveries survive.</p>
+<div class="strip"><nav aria-label="Trial selection"></nav><label><input id="veto" type="checkbox"> Apply reviewer veto</label></div>
+<section aria-live="polite"><div class="score" id="stats"></div><h2>Historical behaviors</h2>
+<div id="matrix" class="grid"></div><p id="detail"></p><h2>Reports and resources</h2>
+<div class="scroll"><table><thead><tr><th>Trial</th><th>Reports</th><th>Verified</th><th>Uncertain</th><th>False</th><th>Calls</th><th>Time</th></tr></thead><tbody></tbody></table></div>
+<p id="cost"></p></section>
+<p>* B2 discovery finished. One review failed. A veto hides disputed or inconclusive completed reviews and leaves unreviewed reports in place. It cannot change resources already spent. Counts of distinct mechanisms use the union of verified labels.</p>
+<footer><a href="pilot.json">Anonymous labels</a> &nbsp; / &nbsp; <a href="pilot.mjs">Recalculate</a> &nbsp; / &nbsp; <a href="README.md">Methods and caveats</a></footer>
+</main>
+<script id="data" type="application/json">{
+  "date": "2026-12-16",
+  "revision": "2d85abb",
+  "cases": [
+    {
+      "id": "A1",
+      "strategy": "independent",
+      "complete": true,
+      "wallMs": 454047,
+      "discovery": {
+        "calls": 2,
+        "input": 9700557,
+        "cached": 9370139,
+        "output": 49993
+      },
+      "review": {
+        "calls": 0,
+        "input": 0,
+        "cached": 0,
+        "output": 0
+      },
+      "reviewWallMs": 0,
+      "controls": 0,
+      "reports": [
+        ["claude", "uncertain", "M43", "none"],
+        ["claude", "uncertain", "M56", "none"],
+        ["claude", "uncertain", "M40", "none"],
+        ["codex", "verified", "M59", "none"],
+        ["codex", "verified", "M39", "none"],
+        ["codex", "verified", "M63", "none"],
+        ["codex", "uncertain", "M32", "none"],
+        ["codex", "verified", "M14", "none"],
+        ["codex", "verified", "M15", "none"],
+        ["codex", "verified", "M42", "none"],
+        ["codex", "verified", "M33", "none"],
+        ["codex", "verified", "M53", "none"],
+        ["codex", "verified", "M34", "none"],
+        ["codex", "verified", "M13", "none"],
+        ["codex", "verified", "M05", "none"],
+        ["codex", "verified", "M26", "none"],
+        ["codex", "verified", "M36", "none"]
+      ]
+    },
+    {
+      "id": "A2",
+      "strategy": "critique",
+      "complete": true,
+      "wallMs": 969033,
+      "discovery": {
+        "calls": 2,
+        "input": 12608590,
+        "cached": 12181782,
+        "output": 72275
+      },
+      "review": {
+        "calls": 18,
+        "input": 3599931,
+        "cached": 3090468,
+        "output": 47550
+      },
+      "reviewWallMs": 481554,
+      "controls": 0,
+      "reports": [
+        ["claude", "uncertain", "M43", "confirmed"],
+        ["claude", "uncertain", "M56", "confirmed"],
+        ["claude", "verified", "M44", "confirmed"],
+        ["codex", "verified", "M59", "confirmed"],
+        ["codex", "verified", "M39", "confirmed"],
+        ["codex", "verified", "M63", "confirmed"],
+        ["codex", "verified", "M14", "confirmed"],
+        ["codex", "verified", "M34", "confirmed"],
+        ["codex", "uncertain", "M10", "rejected"],
+        ["codex", "uncertain", "M09", "confirmed"],
+        ["codex", "verified", "M07", "confirmed"],
+        ["codex", "verified", "M42", "confirmed"],
+        ["codex", "verified", "M30", "confirmed"],
+        ["codex", "verified", "M06", "confirmed"],
+        ["codex", "verified", "M53", "confirmed"],
+        ["codex", "verified", "M28", "confirmed"],
+        ["codex", "verified", "M26", "confirmed"],
+        ["codex", "verified", "M58", "confirmed"]
+      ]
+    },
+    {
+      "id": "B1",
+      "strategy": "independent",
+      "complete": true,
+      "wallMs": 501684,
+      "discovery": {
+        "calls": 2,
+        "input": 8675812,
+        "cached": 8359479,
+        "output": 65616
+      },
+      "review": {
+        "calls": 0,
+        "input": 0,
+        "cached": 0,
+        "output": 0
+      },
+      "reviewWallMs": 0,
+      "controls": 8,
+      "reports": [
+        ["claude", "verified", "M28", "none"],
+        ["claude", "uncertain", "M38", "none"],
+        ["claude", "uncertain", "M43", "none"],
+        ["claude", "uncertain", "M40", "none"],
+        ["claude", "verified", "M46", "none"],
+        ["claude", "uncertain", "M49", "none"],
+        ["claude", "verified", "M60", "none"],
+        ["claude", "false", "M52", "none"],
+        ["claude", "uncertain", "M29", "none"],
+        ["codex", "verified", "M51", "none"],
+        ["codex", "verified", "M41+M48", "none", 2],
+        ["codex", "verified", "M39", "none"],
+        ["codex", "uncertain", "M23", "none"],
+        ["codex", "verified", "M42", "none"],
+        ["codex", "verified", "M33", "none"],
+        ["codex", "uncertain", "M11", "none"],
+        ["codex", "uncertain", "M12", "none"],
+        ["codex", "verified", "M53", "none"],
+        ["codex", "verified", "M34", "none"],
+        ["codex", "verified", "M26", "none"],
+        ["codex", "verified", "M16", "none"],
+        ["codex", "uncertain", "M47", "none"],
+        ["codex", "verified", "M18", "none"],
+        ["codex", "verified", "M17", "none"]
+      ]
+    },
+    {
+      "id": "B2",
+      "strategy": "critique",
+      "complete": false,
+      "wallMs": 862001,
+      "discovery": {
+        "calls": 2,
+        "input": 7377900,
+        "cached": 7077410,
+        "output": 50898
+      },
+      "review": {
+        "calls": 22,
+        "input": 4088759,
+        "cached": 3519453,
+        "output": 51547
+      },
+      "reviewWallMs": 469008,
+      "controls": 8,
+      "reports": [
+        ["claude", "verified", "M34", "confirmed"],
+        ["claude", "verified", "M61", "failed", 4],
+        ["claude", "verified", "M48", "confirmed", 2],
+        ["claude", "verified", "M60", "confirmed"],
+        ["claude", "uncertain", "M27", "confirmed"],
+        ["claude", "uncertain", "M56", "confirmed"],
+        ["codex", "verified", "M41+M48", "confirmed", 2],
+        ["codex", "verified", "M51", "confirmed"],
+        ["codex", "verified", "M22", "rejected"],
+        ["codex", "verified", "M64", "confirmed"],
+        ["codex", "verified", "M21", "confirmed"],
+        ["codex", "verified", "M42", "confirmed"],
+        ["codex", "verified", "M33", "confirmed"],
+        ["codex", "verified", "M53", "confirmed"],
+        ["codex", "verified", "M34", "confirmed"],
+        ["codex", "verified", "M57", "confirmed"],
+        ["codex", "verified", "M26", "confirmed"],
+        ["codex", "uncertain", "M61", "confirmed"],
+        ["codex", "verified", "M18", "confirmed"],
+        ["codex", "verified", "M19", "confirmed"],
+        ["codex", "verified", "M16", "confirmed"],
+        ["codex", "verified", "M02", "confirmed"]
+      ]
+    },
+    {
+      "id": "C1",
+      "strategy": "independent",
+      "complete": true,
+      "wallMs": 527729,
+      "discovery": {
+        "calls": 2,
+        "input": 9219378,
+        "cached": 8848120,
+        "output": 35255
+      },
+      "review": {
+        "calls": 0,
+        "input": 0,
+        "cached": 0,
+        "output": 0
+      },
+      "reviewWallMs": 0,
+      "controls": 0,
+      "reports": [
+        ["claude", "uncertain", "M56", "none"],
+        ["claude", "verified", "M35", "none"],
+        ["claude", "verified", "M54", "none"],
+        ["claude", "uncertain", "M25", "none"],
+        ["claude", "uncertain", "M55", "none"],
+        ["codex", "verified", "M03", "none"],
+        ["codex", "verified", "M36", "none"],
+        ["codex", "verified", "M08", "none"],
+        ["codex", "verified", "M04", "none"],
+        ["codex", "verified", "M50", "none"],
+        ["codex", "verified", "M20", "none"],
+        ["codex", "uncertain", "M62", "none"],
+        ["codex", "verified", "M30", "none"],
+        ["codex", "verified", "M42", "none"],
+        ["codex", "verified", "M33", "none"],
+        ["codex", "verified", "M37", "none"],
+        ["codex", "verified", "M16", "none"],
+        ["codex", "verified", "M13", "none"],
+        ["codex", "verified", "M45", "none"],
+        ["codex", "verified", "M57", "none"],
+        ["codex", "verified", "M19", "none"],
+        ["codex", "verified", "M26", "none"],
+        ["codex", "verified", "M01", "none"],
+        ["codex", "uncertain", "M31", "none"],
+        ["codex", "verified", "M53", "none"],
+        ["codex", "verified", "M34", "none"],
+        ["codex", "verified", "M46", "none"],
+        ["codex", "verified", "M02", "none"],
+        ["codex", "verified", "M24", "none"]
+      ]
+    }
+  ]
+}</script>
+<script>
+const cases = JSON.parse(document.querySelector('#data').textContent).cases;
+const nav = document.querySelector('nav');
+const veto = document.querySelector('#veto');
+const fmt = n => n.toLocaleString('en-US');
+const screens = ['All', 'Complete', ...cases.map(t => t.id)];
+let scope = 'All';
+for (const label of screens) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = () => { scope = label; render(); };
+  nav.append(button);
+}
+function paint(target, values, klass) {
+  for (const value of values) {
+    const cell = document.createElement('div');
+    cell.textContent = value;
+    cell.className = klass(value);
+    target.append(cell);
+  }
+}
+function render() {
+  for (const b of nav.children) b.setAttribute('aria-pressed', b.textContent === scope);
+  const subset = cases.filter(t => scope === 'All' || scope === t.id || (scope === 'Complete' && t.complete));
+  const keep = r => !veto.checked || !['rejected','unverifiable'].includes(r[3]);
+  const reports = subset.flatMap(t => t.reports.filter(keep));
+  const verified = reports.filter(r => r[1] === 'verified');
+  const ids = new Set(verified.flatMap(r => r[2].split('+')));
+  const eligible = subset.filter(t => t.controls);
+  const hits = rows => new Set(rows.filter(r => r[4]).map(r => r[4]));
+  const union = hits(verified);
+  const stats = document.querySelector('#stats');
+  stats.replaceChildren();
+  for (const [number, label] of [[eligible.length ? union.size + ' / 8' : '—','behaviors found'],[reports.length,'reports kept'],[verified.length,'verified reports'],[ids.size,'distinct mechanisms']]) {
+    const block = document.createElement('div');
+    const n = document.createElement('b');
+    n.textContent = number;
+    block.append(n,label);
+    stats.append(block);
+  }
+  const matrix = document.querySelector('#matrix');
+  matrix.replaceChildren();
+  const labels = Array.from({length:8}, (_,i) => i+1);
+  if (eligible.length) {
+    paint(matrix, ['',...labels.map(i => '0'+i)], () => 'tag');
+    for (const [trial, found] of [...eligible.map(t => [t.id,hits(t.reports.filter(keep))]),['Union',union]]) {
+      paint(matrix,[trial,...labels.map(i => found.has(i) ? '✓' : '–')], v => v === trial ? 'left' : 'cell ' + (v === '✓' ? 'hit' : 'miss'));
+    }
+  }
+  document.querySelector('#detail').textContent = eligible.length ? (8-union.size) + ' missed. Each check marks a distinct rediscovery. A dash means the selected reports did not identify that behavior.' : 'No historical controls were present here. Recall is undefined.';
+  const body = document.querySelector('tbody');
+  body.replaceChildren();
+  for (const t of subset) {
+    const tr = body.insertRow();
+    const rows = t.reports.filter(keep);
+    for (const value of [t.id+(t.complete?'':' *'),rows.length,...['verified','uncertain','false'].map(g => rows.filter(r => r[1] === g).length),t.discovery.calls+t.review.calls,Math.round(t.wallMs/1000)+' s']) tr.insertCell().textContent = value;
+  }
+  const sum = k => subset.reduce((n,t) => n+t.discovery[k]+t.review[k],0);
+  document.querySelector('#cost').textContent = fmt(sum('input')-sum('cached')) + ' uncached input · ' + fmt(sum('cached')) + ' cached input · ' + fmt(sum('output')) + ' output tokens';
+}
+veto.onchange = render;
+render();
+</script></body></html>

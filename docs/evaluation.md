@@ -1,5 +1,7 @@
 # Measure what review adds
 
+For the optional paired evidence protocol, per-round discovery metrics and the offline study compiler, see [experiment design](study.md).
+
 Start with the [field study](../benchmarks/README.md) for a worked example with live models. Run `npm run benchmark` to calculate discovery overlap, review losses and usage from its anonymized data. That descriptive report keeps incomplete reviews separate. The paired evaluator below requires finished runs.
 
 Run `npm run demo:eval` for an offline example with two trials of each strategy. It creates a temporary suite, simulated agent outputs, independent fixture grades and a report. Trial two deliberately gives the reviewer the wrong answer. Inspect the difference between keeping every claim and requiring reviewer support.

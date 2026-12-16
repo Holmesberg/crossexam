@@ -20,7 +20,7 @@ Set `TEST_SEED` to an integer between 0 and 4294967295 to vary the order. Defaul
 
 ## Run one variant through verify
 
-The candidate commit must include the two browser files. Use a local integration image containing Node, tsx and Playwright under `/app/node_modules`, with the matching Chromium available in the image and writable browser state under `/tmp`. Use the same isolated database and explicit profile as [verify](../README.md#verify). Register this entry under `verify.journeys`.
+The candidate commit must include the two browser files. Use a local integration image containing Node, tsx and Playwright under `/app/node_modules`, with the matching Chromium available in the image and writable browser state under `/tmp`. Use the same isolated database and explicit profile as [verify](reference.md#verify). Register this entry under `verify.journeys`.
 
 ```json
 {
