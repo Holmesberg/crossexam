@@ -201,7 +201,7 @@ function loadControl(file) {
 
 // Keep the same output transport for all comparisons. An unknown detail can be
 // left empty even on CLIs that require every JSON property to be present.
-const OPEN_SCHEMA = structuredClone(FINDINGS_SCHEMA);
+export const OPEN_SCHEMA = structuredClone(FINDINGS_SCHEMA);
 const fields = OPEN_SCHEMA.properties.findings.items.properties;
 fields.witness.properties.kind.enum.push('none');
 fields.severity.enum.push('unknown');

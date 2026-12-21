@@ -1,6 +1,6 @@
 # Measure what review adds
 
-For the optional paired evidence protocol, per-round discovery metrics and the offline study compiler, see [experiment design](study.md).
+For matched G/P openings, the primary outcome and communication harms see [paired causal recovery](paired-fork.md). For the optional paired evidence protocol, per-round discovery metrics and the offline study compiler, see [experiment design](study.md).
 
 Start with the [field study](../benchmarks/README.md) for a worked example with live models. Run `npm run benchmark` to calculate discovery overlap, review losses and usage from its anonymized data. That descriptive report keeps incomplete reviews separate. The paired evaluator below requires finished runs.
 

@@ -8,25 +8,23 @@ The original study shows why raw report counts are a poor success criterion. The
 
 ## Design
 
+The first comparison is the [paired G/P protocol](paired-fork.md). Seal a single pair of independent openings per target. Give each lane its own record in P and both records in G. Use four fresh follow-up processes in counterbalanced arm order. The two arms share their opening observations and costs. One failure plus its clean counterpart takes 12 calls if all stages complete.
+
 ```mermaid
 flowchart LR
-  X[One immutable target] --> A[Private opening A]
-  X --> B[Private opening B]
+  X[One frozen target] --> A[Independent A]
+  X --> B[Independent B]
   A --> R[Seal both answers]
   B --> R
   R --> P[Private follow-up]
-  R --> G[Exchange evidence]
-  R --> V[Critique claims]
-  R --> T[Keep originals]
-  G --> T
-  P --> T
-  V --> T
-  T --> Q[Blind grading]
+  R --> G[Shared follow-up]
+  G --> Q[Blind causal grading]
+  P --> Q
   O[Separate probes and controls] --> Q
-  Q --> H[Paired results and usage]
+  Q --> H[Paired recovery and usage]
 ```
 
-Each row below is a fresh trial. The diagram shows alternative treatments. Never reuse calls as independent replications. Give both models the complete, same byte-for-byte target and objective in A–H and P. I deliberately retains the historical slicing, instruction and filtering bundle. It estimates the whole workflow's effect. It cannot identify which part was responsible.
+The broader matrix remains available for later studies. Ordinary strategy invocations have fresh openings. They cannot substitute for the paired fork. Give both models the complete, same byte-for-byte target and objective in A–H and P. Arm I retains the historical slicing, instruction and filtering bundle. It estimates the whole workflow's effect.
 
 | Arm | Hunt strategy | What changes |
 |---|---|---|
@@ -41,7 +39,7 @@ Each row below is a fresh trial. The diagram shows alternative treatments. Never
 | I | `scripted` | Original alternating slices, witness filter and skeptic |
 | P | `private-followup --rounds 1` | Same number of opportunities as G, only one's own record visible |
 
-**Primary contrast · G versus P.** Both get four call slots with the same upper bounds. Estimate the additional independently verified mechanisms first reported after the opening per target, including recoveries of pre-registered controls. A positive within-G increment alone cannot show a communication benefit. A different pairing might have found it without help.
+**Primary outcome · G minus P in pre-registered causal recovery.** Divide each arm's gain in verified eligible controls by the same number missed by both opening records. Flag zero remaining opportunities and leave recovery undefined. Report absolute gains, final recall, independently verified additional discoveries and [communication harms](paired-fork.md#registered-secondary-outcomes) separately. Keep retrospective requirements and cases of unknown intent outside the primary denominator.
 
 **Other contrasts.** Compare E with both C and D for diversity. Compare each repeated attempt with its single-model baseline. Pick the strongest single model on disjoint development cases, freeze the choice and publish results for both. For F measure veto and ranking effects on its own identical raw claims, including unresolved votes. Compare H with a duration- and turn-matched private sensitivity arm before attributing a change to communication. P with three rounds still lacks H's alternating order and shorter opening, so this sensitivity comparison is exploratory. A solo budget-matched baseline gets the same aggregate time ceiling as the team, in addition to natural-cost trials.
 
@@ -57,6 +55,8 @@ The initial calls cannot receive peer text through the protocol. On completion e
 - Requests for verification are data in a pending queue. The runner never executes suggested code. A separate trusted operator supplies a controlled probe and grade. No automatic feedback or autonomous fixes. Never put private keys, reference answers or hidden traces in the conversation.
 
 ## Pre-registration and custody
+
+Use the [paired compiler](../src/eval/fork.mjs) for the first comparison. The general compiler below intentionally retains the separate fresh-trial design. The [paired protocol](paired-fork.md) takes precedence for G/P.
 
 [Study compiler](../src/eval/study.mjs) exports three offline functions. It cannot invoke a CLI.
 
