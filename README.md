@@ -11,7 +11,7 @@ Give coding agents the same code in fresh contexts. CrossExam saves each answer 
 
 ## 45 verified failure mechanisms. Six historical behaviors still missed.
 
-Two pairs of agents independently examined a snapshot with eight known historical behaviors. One pair rediscovered one. The other found that same behavior and one more.
+Two pairs of agents independently examined a snapshot with eight known historical behaviors. One pair rediscovered one. The other found that same behavior and one more. Some fixes changed the contract, so overall bug recall remains unknown.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/field-study-dark.svg">
@@ -58,7 +58,7 @@ In `critique-2`, the reviewer disputes a real bug. A veto would lose it. In `scr
 | Question | Where to start |
 |---|---|
 | Does another agent find different defects? | [Whole-target discovery](docs/hunt.md) and [blind grading](docs/evaluation.md) |
-| Can agents recover a shared miss? | [Experimental exchanges and the private control](docs/study.md) |
+| Can sharing evidence recover a shared miss? | [Paired reinvestigation and the private control](docs/paired-fork.md) |
 | Did a rewrite break existing behavior? | [Freeze and rerun the baseline tests](docs/reference.md#preserve) |
 | Can a user break the app in a browser? | [Seeded browser journeys](docs/dogfood.md) |
 | Does a revision preserve the request? | [Free-form tasks](docs/task.md) and [approval gates](docs/reference.md#how-it-works) |

@@ -65,6 +65,12 @@ B1’s hit also appeared in B2. **The union is 2 of 8.** Most reports concerned 
 
 All six misses occurred before review. One lane returned relevant code in both passes for every miss. The other lane gave no per-file trace. A returned excerpt tells us nothing about whether an agent understood the causal link. Nearby symptoms, temporal boundaries and assumed product policies need separate labels. Some later fixes changed what users could expect from the product. Treat this as retrospective rediscovery, with no post hoc adjustment to the denominator.
 
+### Which expectations applied at the time?
+
+The pilot did not pre-register contract categories. Preserve its historical **2/8** as a single descriptive result. The published labels cannot support a separate rate for explicit violations, implicit inconsistencies or later requirements. Overall bug recall remains unknown.
+
+The [paired protocol](../docs/paired-fork.md) separates these categories before discovery. It reports the remaining opportunities after the opening and the fraction of them recovered. Only verified causal explanations under the original contract or a pre-established behavioral invariant qualify for its primary outcome.
+
 ## What review changed
 
 The critique strategy retains all discoveries. The reviewer can challenge an existing report, but cannot add a new one. To measure judgment, compare each review with independent checks on the **same** claim.

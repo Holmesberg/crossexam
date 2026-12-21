@@ -101,6 +101,7 @@ if (process.argv.includes('--json')) {
   const hits = new Set(eligible.flatMap(t => t.controls.hits));
   console.log('Target B across both discovery runs:', hits.size, 'of', eligible[0].controls.eligible,
     'behaviors found,', eligible[0].controls.eligible - hits.size, 'missed before review.');
+  console.log('Some fixes changed the contract. Overall bug recall and contract-specific rates are unknown.');
   console.log('The first four counts are reports. The remaining counts are distinct verified mechanisms.');
   console.log('* Incomplete review. Included only in all-discovery totals and usage.');
   for (const t of report.trials) {

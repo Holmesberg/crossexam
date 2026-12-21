@@ -1,13 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 710" width="1080" height="710" role="img" aria-label="Two of eight known behaviors rediscovered. Five discovery pairs returned 110 reports, 84 verified, 45 distinct mechanisms.">
-<title>Two of eight known behaviors rediscovered. Five discovery pairs returned 110 reports, 84 verified, 45 distinct mechanisms.</title>
-<rect width="1080" height="710" fill="#10161f"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 794" width="1080" height="794" role="img" aria-label="Two of eight historical behaviors rediscovered. Some fixes changed the contract. Overall bug recall is unknown. Five discovery pairs returned 110 reports, 84 verified, 45 distinct mechanisms.">
+<title>Two of eight historical behaviors rediscovered. Some fixes changed the contract. Overall bug recall is unknown. Five discovery pairs returned 110 reports, 84 verified, 45 distinct mechanisms.</title>
+<rect width="1080" height="794" fill="#10161f"/>
 <g font-family="Arial,Helvetica,sans-serif" fill="#f2f1ea"><text x="38" y="44" font-size="18" font-weight="600" letter-spacing="0.6" fill="#78adff" font-family="Consolas, Courier New, monospace">01    /    FIELD STUDY</text>
 <text x="797" y="44" font-size="18" font-weight="600" letter-spacing="0.6" fill="#a9b7c6" font-family="Consolas, Courier New, monospace">HISTORICAL TARGET   B</text>
 <path stroke="#394552" stroke-width="1.4" d="M38 65h1004"/>
 <text x="34" y="175" font-size="111" font-weight="700" letter-spacing="-6" fill="#f2f1ea" >2 of 8</text>
 <text x="361" y="121" font-size="40" font-weight="700" letter-spacing="-1.4" fill="#f2f1ea" >Six known behaviors escaped</text>
 <text x="361" y="166" font-size="40" font-weight="700" letter-spacing="-1.4" fill="#f2f1ea" >both discovery runs.</text>
-<text x="39" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#a9b7c6" font-family="Consolas, Courier New, monospace">DISCOVERY</text>
+<text x="39" y="222" font-size="26" font-weight="700">Some fixes changed the contract.</text>
+<text x="39" y="256" font-size="25">This measures historical rediscovery. Overall bug recall is unknown.</text>
+<g transform="translate(0 84)"><text x="39" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#a9b7c6" font-family="Consolas, Courier New, monospace">DISCOVERY</text>
 <text x="315" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#a9b7c6" font-family="Consolas, Courier New, monospace">01</text>
 <text x="401" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#a9b7c6" font-family="Consolas, Courier New, monospace">02</text>
 <text x="487" y="229" font-size="17" font-weight="600" letter-spacing="0.6" fill="#a9b7c6" font-family="Consolas, Courier New, monospace">03</text>
@@ -57,4 +59,4 @@
 <text x="716" y="615" font-size="24" font-weight="500" letter-spacing="-0.4" fill="#a9b7c6" >distinct mechanisms</text>
 <path stroke="#394552" stroke-width="1.4" d="M38 643h1004"/>
 <text x="39" y="679" font-size="22" font-weight="400" letter-spacing="0" fill="#a9b7c6" >Only B had the eight controls. B2 discovery finished before review was interrupted.</text>
-</g></svg>
+</g></g></svg>
