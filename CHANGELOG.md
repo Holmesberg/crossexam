@@ -5,7 +5,7 @@
 ### One approved repair
 
 - [`crossexam fix`](docs/fix.md) previews the promised behavior, source revision, file access and roles. Explicit approval starts a bounded subscription run on a small self-contained Node project. A verified proposal becomes a local Git branch for review.
-- Each repair starts with a visible example, a passing neighbor and two sealed examples. A fresh investigator challenges the candidate. Docker checks the original and repaired behavior, including changes to existing failure signatures.
+- Each repair starts with a visible example, a passing neighbor and two sealed examples. A fresh investigator challenges the candidate. Docker checks the original and repaired behavior, including changes to existing failure signatures. Every counterexample runs again on later repairs. If it speaks for an approved promise, ran before and then crashes or disappears, it blocks the branch, also when the crash comes after the last test. The report separates such unreliable evidence from a demonstrated defect.
 - [Replay the public calendar case](benchmarks/repair.md) without model calls. The interactive example works offline. `npm run replay:fix` runs the saved files in a local Docker image.
 - The [repair design](docs/loop.md) explains how the owner resolves conflicting promises and architecture choices. Queueing, scheduling and automatic acceptance remain outside this command.
 
@@ -38,7 +38,7 @@
 ### More honest results
 
 - `preserve` no longer reports "preserved" when a test process ends in a way its results do not explain, and it keeps an unanswered gate open across a clean rerun.
-- On Node 22, `preserve` now reports a file that crashes while loading even when one of its tests also failed. The crash was missing from the report, though the run still asked for review.
+- On Node 22, `preserve` now reports a file that crashes while loading or after its last test, even when one of its tests also failed. The crash was missing from the report, though the run still asked for review.
 - `verify` notices an edited result, refuses an export that Git attributes altered, and says that it has not shown a browser ran.
 - `coverage` says "declared" instead of "preserved", checks patterns, and with `--cwd` fails on a missing check file.
 - Every answer is checked against its whole format. A kept answer that no longer fits is run again instead of stopping every resume.

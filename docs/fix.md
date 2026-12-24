@@ -58,7 +58,7 @@ Each participant receives text in a fresh session without tools. The controller 
 
 1. **Proof.** A visible example, hidden example and reserve must fail by assertion on the original. A neighboring case must pass. Each runs three times. An invalid proof stops the repair.
 2. **Repair.** The repairer sees the visible example. CrossExam checks the proposed source against the original tests and all four examples. Unrelated existing failures must keep their original signatures. Missing edits, altered test populations and incomplete runs cannot yield a branch.
-3. **Challenge.** A fresh investigator may return up to four counterexamples. CrossExam runs them before and after the repair and records unresolved objections. A required counterexample must pass before review. The final check parses each changed module and runs the combined suite. Passing these checks cannot guarantee that the examples fully express your intent.
+3. **Challenge.** A fresh investigator may return up to four counterexamples. CrossExam runs them before and after the repair, repeats them on every later repair and records unresolved objections. A required counterexample must pass before review. A failed assertion demonstrates a defect, and so does a crash in a test that passed on the original. If a test ran on some version and now stops or disappears in any other way, the result is `unreliable`. For an approved promise, or a documented one the original kept, that blocks the branch without calling the repair defective. If nothing else is left after the last attempt, the run ends with a question to you. The final check parses each changed module and runs the combined suite. Passing these checks cannot guarantee that the examples fully express your intent.
 
 The command prints the run ID and directory under `STATE/fixes/ID`. Start with `report.md` for the review and `report.json` for individual attempts, claims and test receipts. Numbered step directories hold participant metadata, redacted event logs and completed exchanges. **Keep this directory private.** Prompts, responses, source and hidden tests can appear in plain text.
 
@@ -66,7 +66,7 @@ The command prints the run ID and directory under `STATE/fixes/ID`. Start with `
 |---|---:|---|
 | `preview` | 0 | Review the proposed scope. No model ran. |
 | `review` | 0 | Inspect the branch, adopted tests and objections. Decide whether to take the change. |
-| `question` | 3 | Resolve the ambiguity, refusal, disputed test or inconclusive proof. Preview the revised request. |
+| `question` | 3 | Resolve the ambiguity, refusal, disputed test, inconclusive proof or unreliable challenge. Preview the revised request. |
 | `set-aside` | 3 | Inspect the failed attempts. A limited disclosure may be available. |
 | `stopped` | 1 | Inspect the failure and available receipts before authorizing more work. Input errors can also exit before a run exists. |
 
@@ -81,3 +81,21 @@ node bin/crossexam.mjs fix examples/fix-demo/request.json --repo ../cx-calendar 
 ```
 
 Review the original evidence first. Repeat that command with the **new** `--approve` digest to reveal the hidden test to the repairer. The reserve source stays private. The original request, base and resolved image must match. This one-time authorization is consumed when the extra run starts, even if it stops early.
+
+## Known limitations
+
+**Failure messages that change by themselves.** An existing failing test must keep its exact failure signature. A random folder, a time or a line number in its message looks like a changed failure, and CrossExam rejects the repair. This currently rules out CrossExam's own source, because eight of its tests fail in the container with a random temporary folder in the message. Make such tests pass or stabilize their messages first.
+
+**Exact CLI versions.** `fix` accepts only the two versions listed under [Before approving a live run](#before-approving-a-live-run). After an update of either CLI, the run stops at its identity check, before the first prompt. The pin has to be reviewed and changed in the source. There is no compatible range, because account evidence and output formats were checked for these versions only.
+
+**Broken counterexamples.** A typo behind the assertion that failed, or an assertion nobody awaits, can hold back a correct repair and cost all three attempts. The run ends with a question. An approved example with such a mistake ends as `set-aside`.
+
+**What is only noted.** These cases do not block the branch, so read the recorded objections:
+
+- A counterexample that stops on every version, including one that misses its `t.plan`. It never showed anything.
+- A counterexample marked `todo` or skipped on every version.
+- A promise number returned as text, such as `"0"`. The counterexample counts as previous behavior only.
+
+**Other limits.** A comparison of values containing functions arrives without its assertion and counts as stopped. A test that loops forever or keeps a server or timer open ends the run without a branch. So does code that exits the process early beside tests that have already finished. A repair meant to set the process exit code is sent back unless the counterexample resets it.
+
+**What was tested on which version.** The recorded live calendar run and the quota trial used earlier revisions. The current rules for counterexamples were checked with scripted model answers in real Docker and Git, not with another live run.

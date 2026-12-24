@@ -35,17 +35,22 @@ The repairer sees the public reproducer and the same baseline. The other example
 
 Start with fresh context. The reviewer can return a counterexample, a concern without a test, a challenge to the interpretation, or nothing. Run executable objections before deciding their effect.
 
+Each test in a file is compared on its own, so a broken one cannot hide another. A failed assertion is a **Fail**. So is anything that stops a test which passed on the original, whether an exception, a missing export, an early exit, a skip or a crash after the last test.
+
+Any other test that has run on some version and then stops or disappears on the candidate is **Unreliable**. The code may crash where it used to answer wrongly, or the test may contain a mistake after the assertion that failed. This demonstrates no defect, but it supports no branch either when an approved promise depends on it. A test that never ran on any version stays **Inconclusive**.
+
 | Original | Candidate | Meaning | Action |
 |---|---|---|---|
 | Pass | Fail | Approved or independently documented obligation | Return the repair with evidence |
 | Pass | Fail | Only evidence is previous behavior | Return once, then keep an open objection |
 | Fail | Fail | This item's promise | Return as incomplete |
+| Any that ran | Unreliable | This item's promise, or another written one the original kept | Return without calling it a defect. If only this remains after the last attempt, ask the owner. |
 | Fail | Same failure | Another documented behavior | Record separately for triage |
 | Fail | Different failure | No approved obligation | As for previous behavior |
 | Either | Pass | This example holds | Record it and preserve relevant regressions |
 | Inconclusive | Any | Invalid test or an untestable doubt | Document the limitation. An interrupted verifier cannot issue a clean verdict. |
 
-A new blocking example stays in the checks on subsequent repairs. Preserve disagreements even after a fix. Separate the issue the test demonstrates from the larger consequence a reviewer inferred.
+Objections that rest only on previous behavior go back together in one return. On the last attempt they stay open objections. Every counterexample stays in the checks on subsequent repairs. The [saved cases](../test/fix-cases/cases.mjs) play these outcomes through the whole controller. Preserve disagreements even after a fix. Separate the issue the test demonstrates from the larger consequence a reviewer inferred.
 
 ## Why this design changed
 
@@ -64,6 +69,8 @@ Each variation was tried once. Model rankings would require controlled repetitio
 ### Replaying the original quota trial
 
 We recovered the original tests and changes and ran them against six revisions in network-disabled Docker. The first two columns of checks cover the original classifier and the observable run outcome. Each includes a visible example, a passing control and a withheld example. The two later challenges use five distinct build timeouts. Cells count passing checks.
+
+These cells describe one bug and the cases written for it. **They are not a benchmark.** A different choice of cases would give other totals, and the Stage 1 tests already contained four of the five timeout messages. Read each row for which kind of mistake it let through.
 
 | Version | Classifier | Run outcome | First challenge | Second challenge |
 |---|---:|---:|---:|---:|
