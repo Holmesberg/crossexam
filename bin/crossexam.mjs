@@ -20,6 +20,7 @@ import { evaluate, packet } from '../src/eval/files.mjs';
 const HELP = `crossexam: run independent agents, compare reviews and verify results.
 
 Usage:
+  crossexam fix <request.json>          Preview a single repair. See docs/fix.md for approval and billing
   crossexam run <workflow> [options]    Start a run. Workflows: ${Object.keys(workflows).join(', ')}
   crossexam resume [id]                 Continue a paused or failed run (default: the latest). At a gate,
                                         rerun only the steps whose inputs changed, then stop there again
@@ -39,6 +40,9 @@ Exit codes of run and resume: 0 done, 1 failed, 3 waiting for approval, 4 waitin
 usage limit. lanes exits 1 when a command line is unavailable.
 
 Options:
+  --image <image>     Fix: trusted local Linux Node image (no automatic pull)
+  --approve <digest>  Fix: approve the preview and start the bounded subscription run
+  --disclose <id>     Fix: preview one extra attempt after three hidden failures
   --state <dir>       Where runs are kept (default: ./.crossexam)
   --profile <file>    Profile JSON (default: ./crossexam.json when present)
   --cwd <dir>         Where agents work (default: the current directory)
@@ -77,6 +81,9 @@ process.on('uncaughtException', (error) => {
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
   options: {
+    image: { type: 'string' },
+    approve: { type: 'string' },
+    disclose: { type: 'string' },
     baseline: { type: 'string' },
     pack: { type: 'string' },
     state: { type: 'string' },
@@ -200,6 +207,17 @@ if (options.help || !command) {
 }
 
 switch (command) {
+  case 'fix': {
+    const valid = ['repo', 'state', 'image', 'approve', 'disclose'];
+    if (rest.length !== 1 || Object.keys(options).some(k => !valid.includes(k)))
+      fail('Usage: crossexam fix request.json --repo <dir> --state <private-dir> --image <image> [--disclose <id>] [--approve <digest>]');
+    const { fix } = await import('../src/fix/run.mjs');
+    const result = await fix({ ...options, request: readJson(path.resolve(rest[0])) });
+    console.log(JSON.stringify(result, null, 2));
+    if (result.status === 'preview') console.error('Preview only. Check the promises and all listed files before sending to both providers. Repeat with --approve <approval> to use subscriptions.');
+    process.exitCode = { review: 0, preview: 0, question: 3, 'set-aside': 3, stopped: 1 }[result.status] ?? 1;
+    break;
+  }
   case 'packet':
   case 'eval': {
     if (rest.length !== (command === 'packet' ? 2 : 1)) fail(`Usage: crossexam ${command} <suite.json>${command === 'packet' ? ' <sample>' : ''}`);

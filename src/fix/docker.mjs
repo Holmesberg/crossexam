@@ -25,10 +25,18 @@ export function validateFiles(files) {
 // The container has its own deadline even if the driving process disappears.
 // Only the reporter sees the test stream. Bound the supervisor output as well.
 const supervise = String.raw`
+const deadline = Date.now() + Number(process.argv[1]);
+for (const name of JSON.parse(process.argv[2])) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) process.exit(124);
+  const syntax = require('node:child_process').spawnSync(process.execPath, ['--check', './' + name],
+    { timeout: remaining, stdio: 'ignore' });
+  if (syntax.status !== 0) process.exit(65);
+}
 const child = require('node:child_process').spawn(process.execPath, [
-  '--test', '--test-concurrency=2', '--test-reporter=file:///cx/fix/reporter.mjs', ...process.argv.slice(2),
+  '--test', '--test-concurrency=2', '--test-reporter=file:///cx/fix/reporter.mjs', ...process.argv.slice(3),
 ]);
-const timer = setTimeout(() => process.exit(124), Number(process.argv[1]));
+const timer = setTimeout(() => process.exit(124), Math.max(1, deadline - Date.now()));
 let left = 1024 * 1024;
 for (const name of ['stdout', 'stderr']) child[name].on('data', data => {
   if ((left -= data.length) < 0) process.exit(70);
@@ -62,6 +70,15 @@ function stage(root, files) {
     const target = path.join(root, name);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, text, { flag: 'wx' });
+    // The bind starts below our private mkdtemp. UID 65534 needs read access
+    // inside that bind even when the caller's umask is 077.
+    if (process.platform !== 'win32') {
+      fs.chmodSync(target, 0o644);
+      for (let dir = path.dirname(target); ; dir = path.dirname(dir)) {
+        fs.chmodSync(dir, 0o755);
+        if (dir === root) break;
+      }
+    }
   }
 }
 
@@ -89,8 +106,10 @@ export async function createVerifier({ image, dir, timeoutMs = 120000 }) {
   stage(runner, harness);
   const reporterHash = sha256(stable(harness));
 
-  async function run({ files, tests }) {
+  async function run({ files, tests, syntax = [] }) {
     validateFiles(files);
+    if (!syntax.every(file => Object.hasOwn(files, file) && file.endsWith('.mjs')))
+      throw new Error('Invalid syntax check target.');
     for (const [file, content] of Object.entries(harness)) {
       const staged = path.join(runner, file);
       if (!fs.lstatSync(staged).isFile() || fileHash(staged) !== sha256(content)) throw new Error('Verifier reporter changed.');
@@ -102,7 +121,7 @@ export async function createVerifier({ image, dir, timeoutMs = 120000 }) {
     const receipt = path.join(root, name + '.json');
     const folder = path.join(root, name);
     const cid = folder + '.cid';
-    const meta = { name, image: id, cliHash, reporterHash, snapshot: sha256(stable(files)), tests, timeoutMs };
+    const meta = { name, image: id, cliHash, reporterHash, snapshot: sha256(stable(files)), tests, syntax, timeoutMs };
     writeJson(receipt, { ...meta, status: 'starting' });
     try {
       stage(folder, files);
@@ -114,7 +133,7 @@ export async function createVerifier({ image, dir, timeoutMs = 120000 }) {
         '--shm-size', '8m', '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777',
         '--env', 'HOME=/tmp', '--env', 'NODE_OPTIONS=', '--env', 'NODE_PATH=',
         ...bind(folder, '/app', true), ...bind(runner, '/cx', true), '--workdir', '/app',
-        '--entrypoint', 'node', id, '-e', supervise, String(timeoutMs), ...tests.map((file) => './' + file),
+        '--entrypoint', 'node', id, '-e', supervise, String(timeoutMs), JSON.stringify(syntax), ...tests.map((file) => './' + file),
       ], { timeoutMs: timeoutMs + 15000 });
       const { stdout, stderr, ...status } = result;
       writeJson(receipt, { ...meta, ...status, status: 'unverified', stdoutHash: sha256(stdout), stderrHash: sha256(stderr) });
@@ -123,6 +142,7 @@ export async function createVerifier({ image, dir, timeoutMs = 120000 }) {
           const container = fs.readFileSync(cid, 'utf8').trim();
           if (/^[a-f0-9]{64}$/.test(container)) await docker(['rm', '--force', container]);
         }
+        if (result.code === 65) throw new Error('Changed source failed syntax validation. See ' + receipt);
         throw new Error('Interrupted Docker test run (' + (result.error || result.code) + '). See ' + receipt);
       }
       const parsed = parseResults(stdout);

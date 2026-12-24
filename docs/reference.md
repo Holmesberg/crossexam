@@ -1,13 +1,13 @@
 # CrossExam reference
 
-[Project overview](../README.md) · [Experiment design](study.md) · [Evaluation guide](evaluation.md)
+[Project overview](../README.md) · [Single repair](fix.md) · [Experiment design](study.md) · [Evaluation guide](evaluation.md)
 
 ## Try it offline
 
-Clone the evaluation branch and use Node 20 or newer. Both examples run offline without installing packages, starting Docker or signing in.
+Clone the branch below and use Node 20 or newer. Both examples run offline without installing packages, starting Docker or signing in.
 
 ```sh
-git clone --branch feat/evaluation-lab https://github.com/Holmesberg/crossexam.git
+git clone --branch codex/verified-fix https://github.com/Holmesberg/crossexam.git
 cd crossexam
 npm run benchmark
 npm run demo:eval
@@ -52,8 +52,9 @@ The refactor in the demo is scripted to show the failure; it isn't a recording o
 | act on one model's plan | [`plan`](#five-minute-quick-start) | Holes the other model finds, and points lost when two drafts become one |
 | fix a reported bug | [`hunt`](#hunt) | A challenge to the evidence that you can investigate before editing |
 | ship a user journey | [`verify`](#verify) | A journey whose tests fail in a sealed copy of the app |
+| accept a proposed repair | [`fix`](fix.md) | A regression, a failing example or an unresolved challenge to the approved behavior |
 
-crossexam runs the Claude Code and Codex command lines you already have, on the plans you already pay for. It has no dependencies.
+CrossExam uses the Claude Code and Codex command lines you already have. The separate [`crossexam fix` command](fix.md) previews one repair for approval. It has its own subscription checks and Docker requirements. The profiles and resume rules below apply to `crossexam run` workflows.
 
 ## How it works
 
@@ -127,7 +128,7 @@ Both drafts, both critiques, the synthesis and the loss check stay in `.crossexa
 
 Only have one of the two? `--lane codex=host` writes that side's prompts to files for you or another agent to answer with `crossexam submit`. Without `npm link`, use `node bin/crossexam.mjs` wherever this page says `crossexam`. On Windows, crossexam also finds the `codex.exe` that the Codex desktop app installs outside `PATH`.
 
-**What it may spend.** crossexam removes API keys, custom endpoints and Bedrock or Vertex switches from every agent's environment, along with GitHub tokens. A command line signed in with anything but a Claude or ChatGPT plan is refused, because its use may be billed.
+**What it may spend.** CrossExam removes API keys, custom endpoints and Bedrock or Vertex switches from agent environments by default. It checks for Claude or ChatGPT plan sign-in. A failed, timed-out or truncated Claude sign-in check leaves the lane unavailable. An explicit [profile](#profile) can authorize other sign-ins for `run`. Check extra usage and credit settings on the accounts before starting.
 
 ## Results
 
@@ -175,14 +176,16 @@ The [evaluation guide](evaluation.md) shows how to compare recall, false positiv
 - **Blind synthesis, checked.** The synthesizer, the loss checker and the reviser get the drafts and critiques as A and B. Which model wrote which is added only after they finish. Agents can still read the disk, so crossexam searches each Codex step's command log for the run's folder and the authored step names, and the report says whether it looked. Claude's command line doesn't log its reads yet, so its steps are reported as not checked.
 - **Decisions you can answer with yes.** Each plan ends with numbered questions for you, and each comes with a recommended answer.
 - **Resumable.** The engine checks saved output hashes on new runs and repeats changed steps. For small benchmark cases, use `--snapshot` to detect changes in the covered source tree and require a fresh run. Ordinary runs can reuse answers after a source edit. Earlier attempts count towards usage.
-- **Budgets.** A profile caps the number of agents, how many run at once, the minutes per agent and the minutes in total. Reaching a cap pauses the run. The report shows the tokens each command line reported, with the cached share apart.
-- **Pools.** A pool is one account's allowance, by default one per lane; give lanes the same `pool` name to share one. `budget.pools.<name>` can set `maxAgents`, `maxMinutes` (reserved before a step starts, at `agentMinutes` each) and `maxTokens`. Only one agent per pool is active at a time (`poolActive`, or `maxActive` per pool). The checks run before dispatch, for host steps too, and the report lists each pool's agents, time and tokens. If a command line reports a usage limit, the run pauses as `paused_limit`, steps queued on that pool never launch, and `resume` continues after the limit resets, reusing finished steps. Usage-limit messages are recognised by their wording, so a new wording would show as an ordinary failure.
+- **Budgets.** Defaults allow 12 agents, two in parallel, 30 minutes each and 180 minutes total. Each agent gets at most the remaining run time. Exhausting the total pauses the run as `paused_budget`. A shorter individual timeout can fail a step.
+- **Pools.** Each lane has its own allowance pool by default. To share one, set the same `pool` name in an explicit profile. One agent runs per pool unless you change `poolActive` or the pool’s `maxActive`. Set `maxAgents`, `maxMinutes` and `maxTokens` under `budget.pools.<name>`. CrossExam checks caps before dispatch, including host steps, and reserves `agentMinutes` per agent. A running step can cross a token cap before its usage arrives.
+- **Usage limits.** A provider limit pauses the run as `paused_limit` and blocks queued steps on that pool. On a failed Claude result, an integer `api_error_status` in the 400–599 range takes precedence. Only 429 indicates a limit. Without a usable status, CrossExam checks error wording such as “You've hit your 5-hour limit”. A build’s execution time limit remains an ordinary error. Wait for the account to reset before using `resume`, which clears the recorded limit and retries unfinished work.
+- **Incomplete output.** The process runner stops a command that exceeds the output cap (16 MiB per stream by default). After the command exits, a background process holding an output pipe open for another second triggers a failure.
 - **Read boundaries depend on the tools.** Codex can read outside the working directory. Text an agent quotes can reach the other model during review. Use an isolated account for sensitive work and keep private grading material outside the agents’ reach.
 - **Read-only by default.** Claude reads and searches files and can't write, run commands or fetch pages. Codex runs in its `read-only` sandbox. Dangerous bypass flags are never passed, and a profile can't add one. Claude loads only your own settings, so a target repository's hooks and project settings (its `CLAUDE.md` included) don't apply; list files agents should read under `context`.
 - **Only what agents need.** A command line gets a short list of environment variables, such as `PATH` and its own configuration folder. Other variables, including `DATABASE_URL`, stay behind unless you name them in `passEnv`; API keys never pass. Text that looks like a secret is removed from the logs kept for each step. An agent's answer is kept as written.
 - **A human gate.** Approval records the approver's own words and the SHA-256 of every gate file. If a file changes, status names it and the run needs fresh approval. An approval from an earlier version that recorded no hashes must be given again.
 - **Host steps.** When a command line isn't signed in, its steps can fall back to `host`. crossexam writes the prompt to a file, and you or another agent answers it with `crossexam submit`. An answer that doesn't fit the format its prompt gives is refused with the reasons, and a submitted answer can be replaced until the run uses it. It is kept even if that command line signs in before the run resumes.
-- **One change at a time.** `resume`, `submit` and `approve` lock the run first, so two of them can't overwrite each other.
+- **One change at a time.** `resume`, `submit` and `approve` lock the run before reading it. Keep state on a filesystem that supports hard links. The next command can reclaim a dead process’s lock even if a previous recovery was interrupted.
 - **Exit codes for scripts.** `run` and `resume` exit 0 only when the run is done: 1 means it failed, 3 that it waits for approval, 4 that it waits for a host, and 5 that a budget or usage limit paused it.
 
 ## What it doesn't guarantee
@@ -213,7 +216,7 @@ Next steps include a larger held-out corpus with repeated trials.
 ```sh
 crossexam run verify --state ./verification-state --profile ./example.verify.json \
   --repo ../example-app --candidate 0a1b2c3 --journey review
-crossexam resume <id> --state ./verification-state
+crossexam resume <id> --state ./verification-state --profile ./example.verify.json
 crossexam status <id> --state ./verification-state
 ```
 
@@ -332,7 +335,11 @@ Only a capability that is `intended` and has executable checks is shown as decla
 
 ## Profile
 
-`crossexam.json` in the working folder, or `--profile <file>`. A file that crossexam merely finds in the folder can't choose what runs or who pays: `bin`, `binArgs`, `allowedTools`, `passEnv` and `anySignIn` work only when you name the file with `--profile`, on `resume` too. `verify` and `preserve` always need `--profile`, because the profile picks their Docker images and protected resources. `resume`, `submit` and `approve` trust the state folder, so don't continue a run that arrived with someone else's repository. `anySignIn: true` accepts a sign-in that isn't a Claude or ChatGPT plan, such as an API key, whose use may be billed.
+CrossExam looks for `crossexam.json` in the working folder. A discovered profile may lower default limits. Raising a limit or setting `bin`, `binArgs`, `allowedTools`, `passEnv`, `pool`, `anySignIn`, `verify` or `preserve` requires a trusted file named with `--profile <file>`. Setting `anySignIn: true` can allow a billable sign-in.
+
+**On resume**, name the trusted profile again to authorize those settings. This is required for every `verify` and `preserve` resume. Without an explicit profile, the limits must also stay within the last run’s caps. Removing a tighter cap counts as raising it. Only use `resume`, `submit` or `approve` with state you trust.
+
+Use JSON numbers. Durations must be positive and representable in milliseconds. Concurrency must be a positive integer. Agent and token counts can be zero to prevent dispatch. Unknown budget fields are rejected.
 
 ```json
 {

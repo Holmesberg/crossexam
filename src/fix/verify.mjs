@@ -161,7 +161,7 @@ export async function verifyPackage({ verifier, files, tests, probes, changes, a
   }
   let packageFiles = candidate(files, changes, allowed);
   for (const probe of probes) packageFiles = withProbe(packageFiles, probe);
-  const run = await verifier.run({ files: packageFiles, tests: [...tests, ...probes.map((p) => p.path)] });
+  const run = await verifier.run({ files: packageFiles, tests: [...tests, ...probes.map((p) => p.path)], syntax: Object.keys(changes) });
   const subset = (include) => ({
     tests: run.tests.filter(include), suites: run.suites.filter(include), failures: run.failures.filter(include),
   });

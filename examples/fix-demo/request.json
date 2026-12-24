@@ -1,0 +1,8 @@
+{
+  "promises": [
+    "overlaps(a, b) returns true exactly when the two non-empty half-open time ranges [start, end) share a positive duration. A shared endpoint alone is not an overlap.",
+    "Each range is a pair of finite integers [start, end] with start < end. Either range may come first."
+  ],
+  "files": ["calendar.mjs", "test/calendar.test.mjs"],
+  "edit": ["calendar.mjs"]
+}

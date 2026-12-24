@@ -121,4 +121,8 @@ test('Docker bounds resources and rejects output floods, timeout, and incomplete
   assert.ok(incomplete.failures.length || !incomplete.tests.length);
   const healthy = await run("import test from 'node:test'; test('ok', () => {});");
   assert.equal(healthy.tests[0]?.outcome, 'passed');
+  await assert.rejects(verifier.run({
+    files: { [old]: "import test from 'node:test'; test('ok', () => {});", [file]: 'export const partial =' },
+    tests: [old], syntax: [file],
+  }), /syntax validation/);
 });
