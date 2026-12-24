@@ -20,6 +20,7 @@
     "stress": "node stress/fuzz.mjs && node stress/chaos.mjs 1 300 && node stress/crash.mjs",
     "stress:live": "node stress/live-claude.mjs",
     "test:fix-docker": "node --test test/fix-docker.integration.mjs",
+    "test:fix-cases": "node test/fix-cases/play.mjs",
     "replay:fix": "node examples/fix-demo/replay.mjs"
   },
   "license": "Apache-2.0"
