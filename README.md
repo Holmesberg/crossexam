@@ -5,20 +5,22 @@
 
 # Your agent said it was done. What did it miss?
 
-Give coding agents the same code in fresh contexts. CrossExam saves each answer before the agents can influence one another. Compare their discoveries with executable checks, then measure what a second opinion changed.
+CrossExam lets **Claude and Codex** investigate the same code independently, challenge a proposed fix and test what actually changed. It saves the original answers before either model sees the other’s work.
 
-[Try it offline](#five-minutes-to-a-first-result) · [Field study](benchmarks/README.md) · [Experiment design](docs/study.md) · [CLI reference](docs/reference.md)
+The models choose how to investigate. You decide what the software should do. CrossExam keeps the evidence, disagreements and cost visible.
 
-## 45 verified failure mechanisms. Six historical behaviors still missed.
+[Try it offline](#five-minutes-to-a-first-result) · [Field study](benchmarks/README.md) · [Replay a repair](benchmarks/repair.md) · [Fix one bug](docs/fix.md) · [CLI reference](docs/reference.md)
 
-Two pairs of agents independently examined a snapshot with eight known historical behaviors. One pair rediscovered one. The other found that same behavior and one more. Some fixes changed the contract, so overall bug recall remains unknown.
+## Two agents can miss the same bug
+
+Across five investigations of three targets, agents reported **45 distinct verified failure mechanisms**. Two pairs also examined a snapshot containing eight known historical behaviors. One pair rediscovered one. The other found that same behavior and one more.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/field-study-dark.svg">
   <img src="benchmarks/field-study.svg" alt="B1 found control 2. B2 found 2 and 4. The union was 2 of 8. Across three targets, 110 reports yielded 84 verified reports and 45 distinct mechanisms." width="100%">
 </picture>
 
-**Where were the six lost?** None appeared in the initial reports. A reviewer restricted to those reports could never recover them. Command logs from one model show relevant code was returned in both runs. The other model’s file access is unknown. Some historical fixes also changed what the product promised. [Read the limits of this result](benchmarks/README.md#what-the-hunters-missed).
+**Where were the six lost?** None appeared in the initial reports. A reviewer restricted to those reports could never recover them. Some historical fixes also changed what the product promised, so overall bug recall remains unknown. [Read the investigation](benchmarks/README.md#what-the-hunters-missed).
 
 **What did review buy?** In the one completed critique run, 18 reviews took eight extra minutes and disputed one uncertain claim. No independently refuted claim reached review. We still need a controlled comparison against another independent attempt.
 
@@ -29,13 +31,15 @@ Two pairs of agents independently examined a snapshot with eight known historica
 Use Node.js 20 or newer. After cloning, both commands work offline without installing packages, signing in or starting containers.
 
 ```sh
-git clone --branch feat/evaluation-lab https://github.com/Holmesberg/crossexam.git
+git clone --branch codex/verified-fix https://github.com/Holmesberg/crossexam.git
 cd crossexam
 npm run benchmark
 npm run demo:eval
 ```
 
-The first command recalculates the study from saved labels. Open `benchmarks/index.html` in your browser to filter the data. The second runs a small pagination example with simulated replies, real fixture checks and twelve scored trials.
+`benchmark` recalculates the study from saved labels. `demo:eval` runs a small pagination example with simulated replies, real fixture checks and twelve scored trials.
+
+Open **`benchmarks/index.html`** locally to filter the study or **`benchmarks/repair.html`** to explore a real model response on a synthetic bug. Both pages work offline.
 
 ```console
 $ npm run demo:eval
@@ -59,9 +63,31 @@ In `critique-2`, the reviewer disputes a real bug. A veto would lose it. In `scr
 |---|---|
 | Does another agent find different defects? | [Whole-target discovery](docs/hunt.md) and [blind grading](docs/evaluation.md) |
 | Can sharing evidence recover a shared miss? | [Paired reinvestigation and the private control](docs/paired-fork.md) |
+| Can the agents repair one specific bug? | [Preview the request](docs/fix.md) and [see what sends a repair back](docs/loop.md#challenge-a-repair) |
 | Did a rewrite break existing behavior? | [Freeze and rerun the baseline tests](docs/reference.md#preserve) |
 | Can a user break the app in a browser? | [Seeded browser journeys](docs/dogfood.md) |
 | Does a revision preserve the request? | [Free-form tasks](docs/task.md) and [approval gates](docs/reference.md#how-it-works) |
+
+## One bug, two models, six executable checks
+
+A room is booked until three. The next booking starts at three. The calendar reports a conflict, even though its entire test suite passes.
+
+In a live synthetic trial, **Codex** supplied four examples. **Claude** saw one of them and repaired the endpoint comparisons. A fresh Codex session found no counterexample. CrossExam ran all six tests in local Docker and created a branch for human review.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/repair-dark.svg">
+  <img src="benchmarks/repair.svg" alt="For adjacent bookings the end is excluded. On a separate check of 18,496 ordered pairs, false conflicts fell from 1,360 to zero." width="100%">
+</picture>
+
+After the run, we independently compared occupied time slots for every pair in the grid. You can repeat that check against the captured source. With a local `node:22-alpine` Docker image, run the following command without signing in to either provider.
+
+```sh
+npm run replay:fix
+```
+
+The completed run used **3,679 reported tokens** and took **45.5 seconds**. An earlier proof stopped on an account event before final usage arrived. One repair shows feasibility. It cannot tell us whether the second opinion was worth its cost.
+
+[Inspect the six cases and usage](benchmarks/repair.md) · [Read the actual files](examples/fix-demo/record.json) · [Preview your own repair](docs/fix.md)
 
 ## Run your own comparison
 

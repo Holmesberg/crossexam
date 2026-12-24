@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Do these bookings overlap? · CrossExam</title>
+<style>
+:root{--paper:#f6f5ef;--ink:#141d28;--soft:#495969;--edge:#cbd0cf;--panel:#ebede8;--blue:#164bcd;--red:#b9361a;--mono:Consolas,"Courier New",monospace}
+@media(prefers-color-scheme:dark){:root{--paper:#10161f;--ink:#f2f1ea;--soft:#acbaca;--edge:#394552;--panel:#19222f;--blue:#82b2ff;--red:#ff896b}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.47 Arial,Helvetica,sans-serif}
+main{max-width:1130px;padding:26px 4% 50px;margin:auto}header,footer,.row,.picker,.result,.key{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:2px solid;padding-bottom:18px}.brand{font-size:26px;font-weight:750;letter-spacing:-1.3px}
+img{width:34px;vertical-align:middle;margin:0 10px 4px 0}h1,h2,h3,p{margin:0}
+h1{font-size:clamp(42px,6vw,76px);line-height:.99;letter-spacing:-.065em;margin:37px 0 16px;text-wrap:balance}
+h2{font-size:clamp(30px,3.7vw,44px);line-height:1.08;letter-spacing:-.045em;margin:12px 0}
+h3{font-size:22px;letter-spacing:-.03em}p{color:var(--soft);max-width:72ch}a{color:var(--blue);text-underline-offset:4px}
+b{color:var(--ink)}small,th,.label,.key,button{font:600 14px/1.35 var(--mono);letter-spacing:.015em}
+small,.label{color:var(--blue);text-transform:uppercase;letter-spacing:.06em}.intro{font-size:19px;max-width:70ch}
+nav{display:flex;gap:7px;flex-wrap:wrap;margin:25px 0 20px}button{min-height:43px;cursor:pointer;background:transparent;border:1px solid var(--edge);border-radius:3px;padding:9px 15px;color:inherit}
+button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+button:hover{border-color:var(--blue)}:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+.workbench,.sweep{display:grid;grid-template-columns:1.44fr 1fr;gap:4%;align-items:center;border-block:1px solid var(--edge);padding:25px 0}
+.figure{background:var(--panel);padding:24px 22px 12px}.picker{justify-content:start;gap:10px}
+.picker label{font:700 15px var(--mono)}.picker label:first-child{color:var(--blue)}
+select{color:inherit;background:var(--paper);border:1px solid var(--edge);border-radius:3px;font:600 16px var(--mono);padding:8px 3px;min-width:53px}
+#drawing{display:block;width:100%;max-height:245px;margin:8px auto 0}
+#explain{font-size:clamp(23px,2.3vw,30px);line-height:1.12;letter-spacing:-.035em;font-weight:bold;margin:9px 0 22px}
+.result{border-top:1px solid var(--edge);padding:14px 0;gap:8px}.result strong{font-size:21px;letter-spacing:-.04em}
+code,.value{font:600 15px/1.5 var(--mono)}.value{color:var(--blue)}.wrong{color:var(--red)}
+#context{font-size:15px;margin-top:10px}.sweep{grid-template-columns:1.42fr 1fr;border-top:0;padding:42px 0}
+.numbers{font-weight:750;font-size:clamp(56px,7vw,94px);letter-spacing:-.07em;line-height:1.08;margin:20px 0 8px;font-variant-numeric:tabular-nums}
+.numbers span:last-child{color:var(--blue)}.numbers i{font-size:.7em;font-style:normal;color:var(--soft);padding-inline:12px}
+#sample{color:var(--blue);margin:18px 0 0;border-color:currentColor}
+.matrix{max-width:360px;width:100%;justify-self:end}.matrix nav{margin:0 0 12px}.matrix button{flex:1}
+canvas{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair}
+.key{font-size:12px;color:var(--soft);margin-top:12px;gap:7px}.key i{display:inline-block;width:10px;height:10px;margin-right:5px;background:var(--edge)}
+.key .overlap{background:var(--blue)}.key .miss{background:var(--red)}
+.readout{font:14px/1.5 var(--mono);margin-top:8px;min-height:3em}
+.record{padding:36px 0 22px}.table{overflow-x:auto;margin:22px 0 16px}table{border-collapse:collapse;width:100%;text-align:right;font-variant-numeric:tabular-nums}
+th,td{padding:13px 8px 13px 0;border-bottom:1px solid var(--edge);white-space:nowrap}th{color:var(--soft)}
+tr :is(:first-child,:nth-child(2)){text-align:left}tfoot{font-weight:bold}
+.record p+p{margin-top:13px}footer{margin-top:16px;border-top:2px solid;padding:20px 0;font-size:15px}
+@media(max-width:850px){.workbench,.sweep{grid-template-columns:1fr;gap:22px}.matrix{justify-self:center}.result strong{font-size:19px}.figure{padding:18px 12px 6px}.picker{justify-content:space-around}#drawing{max-height:208px}}
+@media(max-width:560px){main{padding-block:15px}header{padding-bottom:12px;gap:4px}small,.label{font-size:12px}h1{margin-top:24px}.intro{font-size:17px}button{font-size:13px;padding:8px;flex:auto}.picker label{font-size:14px}.picker{gap:6px}select{min-width:42px;padding:7px 0}.workbench{padding:16px 0}.record{padding-top:24px}.result{padding:11px 0}.sweep{padding:25px 0}.numbers{margin-top:15px}.table{font-size:15px}footer{justify-content:start;gap:14px}}
+@media(max-width:540px){
+  table,tbody,tfoot,tr,td{display:block}
+  thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  tr{display:grid;grid-template-columns:repeat(3,1fr);padding:14px 0;border-top:1px solid var(--edge)}
+  tr td{border:0;text-align:left;padding:0}
+  td:first-child{font-weight:bold;grid-column:1/3;grid-row:1}
+  tr td:nth-child(2){justify-self:end;grid-column:2/4;grid-row:1}
+  td:nth-child(n+3)::before{font:600 12px/1.5 var(--mono);display:block;color:var(--soft);margin-top:8px}
+  td:nth-child(3)::before{content:"Input"}
+  td:nth-child(4)::before{content:"Output"}
+  td:nth-child(5)::before{content:"Seconds"}
+}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><picture><source media="(prefers-color-scheme: dark)" srcset="mark-dark.svg"><img src="mark.svg" alt=""></picture>CrossExam</div><small>Repair 01 &nbsp; / &nbsp; 24 Dec 2026</small></header>
+<h1>Do these bookings overlap?</h1>
+<p class="intro">A booking ends at three. The next one starts at three. The calendar says the room is taken. Both existing tests pass.</p>
+<noscript>Enable JavaScript for the interactive checks or read the <a href="repair.md">case report</a>.</noscript>
+<nav id="cases" aria-label="Recorded examples"></nav>
+<div class="workbench" id="workbench">
+  <div class="figure">
+    <div class="picker">
+      <label>A [<select aria-label="Start of A"></select>, <select aria-label="End of A"></select>)</label>
+      <label>B [<select aria-label="Start of B"></select>, <select aria-label="End of B"></select>)</label>
+    </div>
+    <svg id="drawing" viewBox="0 0 500 200" role="img" aria-label="Two bookings on the same time axis"></svg>
+  </div>
+  <section aria-live="polite">
+    <small>Shared time</small><div id="explain"></div>
+    <div class="result"><div><strong>Original</strong><br><code>a ≤ d &amp;&amp; c ≤ b</code></div><span class="value"></span></div>
+    <div class="result"><div><strong>Claude’s repair</strong><br><code>a &lt; d &amp;&amp; c &lt; b</code></div><span class="value"></span></div>
+    <p id="context"></p>
+  </section>
+</div>
+<section class="sweep">
+  <div>
+    <small>Independent check &nbsp; / &nbsp; after the run</small>
+    <h2>Where did it go wrong?</h2>
+    <p>Each axis lists all 136 valid bookings with integer endpoints from −8 to 8, sorted by start and then end. Each square is one ordered pair. The check compares the occupied time slots, independently of both formulas.</p>
+    <div class="numbers"><span class="wrong" id="before"></span><i>→</i><span id="after"></span></div>
+    <h3>False conflicts in 18,496 pairs</h3>
+    <p>Neither version missed a real overlap in this range. Select a square to inspect the pair, or try a recorded error.</p>
+    <button type="button" id="sample">Inspect a false conflict ↑</button>
+  </div>
+  <div class="matrix">
+    <nav aria-label="Version shown on the grid"><button type="button" aria-pressed="true">Original</button><button type="button" aria-pressed="false">Repaired</button></nav>
+    <canvas width="136" height="136" aria-label="Overlap grid. Use the booking selectors above to inspect individual pairs."></canvas>
+    <div class="key"><span><i class="miss"></i>False conflict</span><span><i class="overlap"></i>Overlap</span><span><i></i>Clear</span></div>
+    <div class="readout">Point to a square to read its two bookings.</div>
+  </div>
+</section>
+<section class="record">
+  <small>Recorded evidence &nbsp; / &nbsp; synthetic case</small>
+  <h2>Who contributed what?</h2>
+  <p>Codex supplied three failing examples and a passing neighbor. Claude saw the visible example and changed two comparisons. A fresh Codex session found no counterexample. All six tests passed together in Docker.</p>
+  <div class="table" tabindex="0" role="region" aria-label="Participant usage">
+  <table>
+    <thead><tr><th>Role</th><th>Participant</th><th>Input</th><th>Output</th><th>Seconds</th></tr></thead>
+    <tbody><tr><td>Proof</td><td>Codex · Astra</td><td>551</td><td>484</td><td>11.523</td></tr>
+    <tr><td>Repair</td><td>Claude · Fable</td><td>1,368</td><td>432</td><td>6.838</td></tr>
+    <tr><td>Challenge</td><td>Codex · Astra</td><td>765</td><td>79</td><td>6.292</td></tr></tbody>
+    <tfoot><tr><td>Completed run</td><td>3 calls</td><td>2,684</td><td>995</td><td>24.653</td></tr></tfoot>
+  </table>
+  </div>
+  <p><b>3,679 reported tokens · 45.523 seconds elapsed.</b> Participant time excludes setup and verification. An earlier proof stopped after 3.597 seconds on an account event. It produced no answer or final usage count and is excluded here.</p>
+  <p>This page illustrates the recorded formulas in JavaScript. Run <code>npm run replay:fix</code> with a local Node 22 Alpine Docker image to execute the actual files. One small example cannot tell us whether adding a reviewer improves repairs.</p>
+</section>
+<footer><a href="index.html">← Discovery study</a><a href="repair.md">Methods and limitations</a><a href="../examples/fix-demo/record.json">Recorded example</a><a href="../docs/fix.md">Run a repair</a></footer>
+</main>
+<script>
+const find = selector => document.querySelector(selector);
+const list = selector => [...document.querySelectorAll(selector)];
+const examples = [
+  ['Visible', [1,3,3,5], 'Codex supplied this example to Claude. The two bookings touch at 3.'],
+  ['Neighbor', [4,7,6,9], 'The neighboring case already passed. Both bookings include the slot from 6 to 7.'],
+  ['Hidden', [8,11,5,8], 'The repairer never saw this reversed case. Its end at 11 lies outside the separate grid below.'],
+  ['Reserve', [-1,0,0,1], 'The second sealed test puts the shared endpoint at zero.'],
+  ['Old · overlap', [2,4,3,6], 'The original suite already covered a genuine overlap.'],
+  ['Old · gap', [2,4,5,6], 'The original suite already covered a gap.']
+];
+function compare([a,b,c,d]) {
+  let shared = 0;
+  for (let slot = a; slot < b; slot++) if (slot >= c && slot < d) shared++;
+  return {shared, original:a <= d && c <= b, repaired:a < d && c < b};
+}
+const selectors = list('select');
+const label = ([a,b,c,d]) => '[' + a + ', ' + b + ') and [' + c + ', ' + d + ')';
+for (const [name, values] of examples) {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.onclick = () => show(values);
+  find('#cases').append(button);
+}
+function show(values) {
+  const [a,b,c,d] = values;
+  const actual = compare(values);
+  const match = examples.findIndex(([,v]) => v.every((x,i) => x === values[i]));
+  list('#cases button').forEach((button,i) => button.setAttribute('aria-pressed', i === match));
+  selectors.forEach((select,i) => {
+    const lo = i % 2 ? values[i-1] + 1 : -8;
+    const hi = i % 2 ? 11 : values[i+1] - 1;
+    select.replaceChildren();
+    for (let n = lo; n <= hi; n++) select.add(new Option(n, n, false, n === values[i]));
+  });
+  const lo = Math.min(a,c), hi = Math.max(b,d);
+  const x = t => 55 + 411 * (t-lo) / (hi-lo);
+  const axis = new Set(values);
+  const svg = find('#drawing');
+  svg.setAttribute('aria-label', 'Bookings ' + label(values));
+  let markup = '<g font-family="Consolas,monospace" font-size="18" fill="var(--soft)" text-anchor="middle">';
+  if (actual.shared) markup += '<rect y="25" height="127" x="'+x(Math.max(a,c))+'" width="'+(x(Math.min(b,d))-x(Math.max(a,c)))+'" fill="var(--blue)" opacity=".12"/>';
+  for (let i = lo; i <= hi; i++) {
+    const touch = (i === b && b === c) || (i === a && a === d);
+    const color = touch ? 'var(--red)' : 'var(--edge)';
+    markup += '<path d="M'+x(i)+' 22V155" stroke="'+color+'" stroke-width="'+(touch ? 2 : 1)+'" stroke-dasharray="4 4"/>';
+    if (axis.has(i) || hi-lo < 8) markup += '<text x="'+x(i)+'" y="182" font-size="'+(hi-lo > 13 ? 14 : 18)+'" fill="'+(touch ? color : 'var(--soft)')+'">'+i+'</text>';
+  }
+  for (const [start,end,y,title,color] of [[a,b,55,'A','var(--blue)'],[c,d,122,'B','var(--ink)']]) {
+    markup += '<g fill="'+color+'"><text x="18" y="'+(y+7)+'" font-weight="bold" font-size="23">'+title+'</text>';
+    markup += '<path d="M'+x(start)+' '+y+'H'+x(end)+'" stroke="'+color+'" stroke-width="9"/><circle cx="'+x(start)+'" cy="'+y+'" r="9"/>';
+    markup += '<circle cx="'+x(end)+'" cy="'+y+'" r="8" fill="var(--panel)" stroke="'+color+'" stroke-width="4"/></g>';
+  }
+  svg.innerHTML = markup + '</g>';
+  find('#explain').textContent = actual.shared ? actual.shared + (actual.shared === 1 ? ' shared unit.' : ' shared units.') :
+    (b === c || d === a) ? 'They share only an endpoint.' : 'There’s a gap.';
+  list('.value').forEach((element,i) => {
+    const status = i ? actual.repaired : actual.original;
+    const wrong = status !== Boolean(actual.shared);
+    element.textContent = wrong ? 'False conflict' : status ? 'Overlap' : 'Clear';
+    element.classList.toggle('wrong', wrong);
+  });
+  find('#context').textContent = (match === -1 ? 'Custom example.' : examples[match][2]) + ' A is [a, b) and B is [c, d).';
+}
+selectors.forEach(s => s.onchange = () => show(selectors.map(other => Number(other.value))));
+show(examples[0][1]);
+const ranges = [];
+for (let a = -8; a < 8; a++) for (let b = a + 1; b <= 8; b++) ranges.push([a,b]);
+const grid = ranges.flatMap(a => ranges.map(b => {
+  const values = [...a,...b];
+  return { values, ...compare(values) };
+}));
+const misses = grid.filter(r => r.original && !r.shared);
+find('#before').textContent = misses.length.toLocaleString('en-US');
+find('#after').textContent = grid.filter(r => r.repaired && !r.shared).length;
+const canvas = find('canvas'), ctx = canvas.getContext('2d');
+let version = 'original', sample = 0;
+function draw(key) {
+  version = key;
+  list('.matrix button').forEach(b => b.setAttribute('aria-pressed', b.textContent.toLowerCase() === key));
+  const colors = getComputedStyle(document.documentElement);
+  const palette = ['--edge','--blue','--red'].map(c => colors.getPropertyValue(c));
+  grid.forEach((r,i) => {
+    ctx.fillStyle = palette[r[key] !== Boolean(r.shared) ? 2 : r.shared ? 1 : 0];
+    ctx.fillRect(i % ranges.length, Math.floor(i / ranges.length), 1, 1);
+  });
+  find('.readout').textContent = 'Point to a square to read its two bookings.';
+}
+list('.matrix button').forEach(b => b.onclick = () => draw(b.textContent.toLowerCase()));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => draw(version));
+draw(version);
+function square(e) {
+  const box = canvas.getBoundingClientRect();
+  const idx = t => Math.max(0,Math.min(135,Math.floor(136*t)));
+  return grid[idx((e.clientY-box.top)/box.height)*136 + idx((e.clientX-box.left)/box.width)];
+}
+canvas.onpointermove = e => {
+  const r = square(e);
+  const result = r[version] ? r.shared ? 'overlap' : 'false conflict' : 'clear';
+  find('.readout').textContent = label(r.values) + ' · ' + result;
+};
+function inspect(row) {
+  show(row.values);
+  find('#workbench').scrollIntoView({block:'center'});
+  selectors[0].focus({preventScroll:true});
+}
+canvas.onclick = e => inspect(square(e));
+find('#sample').onclick = () => { inspect(misses[sample]); sample = (sample + 317) % misses.length; };
+</script>
+</body></html>

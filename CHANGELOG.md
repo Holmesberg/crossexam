@@ -2,7 +2,18 @@
 
 ## Unreleased
 
-This release hardens what a run may do on your machine and what a pass may claim. Several commands behave differently; check the list before you upgrade scripts.
+### One approved repair
+
+- [`crossexam fix`](docs/fix.md) previews the promised behavior, source revision, file access and roles. Explicit approval starts a bounded subscription run on a small self-contained Node project. A verified proposal becomes a local Git branch for review.
+- Each repair starts with a visible example, a passing neighbor and two sealed examples. A fresh investigator challenges the candidate. Docker checks the original and repaired behavior, including changes to existing failure signatures.
+- [Replay the public calendar case](benchmarks/repair.md) without model calls. The interactive example works offline. `npm run replay:fix` runs the saved files in a local Docker image.
+- The [repair design](docs/loop.md) explains how the owner resolves conflicting promises and architecture choices. Queueing, scheduling and automatic acceptance remain outside this command.
+
+### Reliability
+
+- Local profiles can tighten budgets. Raising them requires an explicit profile. Name a trusted profile again on resume for privileged settings and Docker workflows.
+- Run locks now require a filesystem with hard links. A dead owner or interrupted takeover can be recovered. Stalled output pipes and excessive process output fail the step.
+- Failed Claude results can report a structured HTTP status. A five-hour allowance message pauses the affected pool. A build execution deadline remains a failure.
 
 ### You need to change something
 

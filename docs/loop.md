@@ -1,6 +1,6 @@
 # One bug, two investigators, one decision
 
-[CrossExam](../README.md) / Repair design · 24 December 2026
+[CrossExam](../README.md) / Repair design · 24 December 2026 · [Use the command](fix.md) · [See a completed example](../benchmarks/repair.md)
 
 A founder asks for a fix. An investigator turns the request into an observable example. A second investigator can repair the cause, dispute the premise or propose a different design. A fresh reader tries to break the result. CrossExam records what happened when it ran the tests on both revisions. The founder decides whether to ship.
 
@@ -59,7 +59,24 @@ A scratch trial on one five-hour quota message went through two repairs. The fir
 | Ask for a durable alternative | The repairer suggested structured quota evidence with a fallback. | That the provider emits a particular field at exhaustion. |
 | Ask for an outside test | The tests observed run termination and separated the five trial versions. | That every codebase has an equally accessible boundary. |
 
-Each variation was tried once. They motivate experiments, not rankings. [The earlier field study](../benchmarks/README.md) also shows why we keep first answers. A reviewer cannot challenge a claim that nobody reported.
+Each variation was tried once. Model rankings would require controlled repetitions. [The earlier field study](../benchmarks/README.md) also shows why we keep first answers. A reviewer cannot challenge a claim that nobody reported.
+
+### Replaying the original quota trial
+
+We recovered the original tests and changes and ran them against six revisions in network-disabled Docker. The first two columns of checks cover the original classifier and the observable run outcome. Each includes a visible example, a passing control and a withheld example. The two later challenges use five distinct build timeouts. Cells count passing checks.
+
+| Version | Classifier | Run outcome | First challenge | Second challenge |
+|---|---:|---:|---:|---:|
+| Original at `ebd6413` | 1/3 | 1/3 | 2/2 | 3/3 |
+| Deliberate shortcut | 2/3 | 2/3 | 2/2 | 2/3 |
+| First repair | 3/3 | 3/3 | 0/2 | 0/3 |
+| Second repair | 3/3 | 3/3 | 2/2 | 0/3 |
+| Swapped-role repair | 3/3 | 3/3 | 2/2 | 0/3 |
+| [Stage 1](https://github.com/Holmesberg/crossexam/commit/dc23751435ced821bc1420820b8acc1708a994bd) | 3/3 | 3/3 | 2/2 | 3/3 |
+
+The second repair had looked sufficient. The next challenge showed it could still mistake wall-clock, per-job and five-hour execution deadlines for subscription limits. Those three checks lived in two test files. This is why a fresh challenge earns a separate place alongside hidden examples.
+
+The historical replay used the saved variants and fake CLI fixtures. It did not rerun the full original 199-test suite or exhaust a real account. The scratch records stay private. The public [run-level regression tests](../test/pools.test.mjs) cover these boundaries. The [Docker integration suite](../test/fix-docker.integration.mjs) uses a compact reconstruction to exercise the verifier.
 
 ## Measure the contribution
 
@@ -75,7 +92,7 @@ After each ten accepted items, the proposed maintenance review compares source s
 2. **Independent verification.** Run old and new checks on disposable copies in resource-limited, network-disabled Docker. Require matched controls, complete results and a stable baseline.
 3. **One explicit fix.** Bind the approved request to a commit. Use fresh text-only participants. Keep evidence private and produce a local review branch only after the checks and challenge. Try real owner-selected bugs before expanding scope.
 
-**Stop here.** The next stages are design ideas, disabled by default.
+**Stop here.** Stages 1–3 are implemented for [small, self-contained Node projects](fix.md). The [calendar run](../benchmarks/repair.md) is a feasibility check. Use a real, owner-selected list before deciding whether to build the following stages.
 
 4. A manually started queue, explicit acceptance against a still-current base, maintenance checkpoints and recovery after interruptions.
 5. Scheduled starts, only after a separate founder decision on allowance, review time and operating rules.

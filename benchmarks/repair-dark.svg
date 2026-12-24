@@ -1,0 +1,37 @@
+<svg viewBox="0 0 1080 340" width="1080" height="340" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+<title id="title">One shared endpoint, zero shared time</title>
+<desc id="desc">One meeting ends at 3 and the next starts at 3. Testing the original and repaired functions over 18,496 ordered pairs found 1,360 false conflicts before and none after.</desc>
+<rect width="1080" height="340" fill="#10161f"/>
+<g font-family="Arial,Helvetica,sans-serif" fill="#f2f1ea">
+<g font-family="Consolas,monospace" font-size="19" font-weight="bold" letter-spacing=".6">
+<text x="38" y="43" fill="#78adff">03   /   SYNTHETIC REPAIR</text>
+<text x="1042" y="43" text-anchor="end" fill="#a9b7c6">CODEX  ×  CLAUDE</text>
+</g>
+<path d="M38 65H1042M537 95V304" stroke="#394552" stroke-width="1.5"/>
+<text x="38" y="119" font-size="30" font-weight="700" letter-spacing="-.95">Do these bookings overlap?</text>
+<g stroke="#394552" fill="none" stroke-width="1.5">
+<path d="M82 152V257M177 152V257M367 152V257M462 152V257M55 257H487"/>
+<path d="M272 137V260" stroke="#ff896b" stroke-dasharray="5 5" stroke-width="2.5"/>
+</g>
+<g stroke-width="9" stroke="#78adff" fill="#78adff">
+<path d="M82 172H272"/><circle cx="82" cy="172" r="6"/>
+<circle cx="272" cy="172" r="9" stroke-width="5" fill="#10161f"/>
+</g>
+<g stroke-width="9" stroke="#f2f1ea">
+<path d="M272 225H462"/><circle cx="272" cy="225" r="6"/>
+<circle cx="462" cy="225" r="9" stroke-width="5" fill="#10161f"/>
+</g>
+<g font-family="Consolas,monospace" font-size="24" text-anchor="middle" fill="#a9b7c6">
+<text x="82" y="294">1</text><text x="177" y="294">2</text>
+<text x="272" y="294" font-weight="bold" fill="#ff896b">3</text>
+<text x="367" y="294">4</text><text x="462" y="294">5</text>
+</g>
+<text x="590" y="119" font-size="30" font-weight="700" letter-spacing="-.95">False conflicts</text>
+<g font-size="96" font-weight="700" letter-spacing="-5">
+<text x="584" y="220" fill="#ff896b">1,360</text>
+<path d="M842 187H923M901 165L924 187 901 209" fill="none" stroke="#a9b7c6" stroke-width="5"/>
+<text x="967" y="220" fill="#78adff">0</text>
+</g>
+<text x="590" y="268" fill="#a9b7c6" font-size="24">18,496 ordered pairs per version</text>
+<text x="590" y="301" fill="#a9b7c6" font-size="24">Integer endpoints from −8 to 8</text>
+</g></svg>

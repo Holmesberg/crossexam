@@ -9,7 +9,7 @@ Two pairs independently searched the only eligible snapshot. Together they recov
   <img src="field-study.svg" alt="B1 recovered one of eight and B2 recovered two. Six controls were absent from all initial reports." width="100%">
 </picture>
 
-[Open the explorer locally](index.html) · [Full protocol](../docs/study.md)
+[Open the explorer locally](index.html) · [Full protocol](../docs/study.md) · [Next case · a synthetic repair](repair.md)
 
 ## Recalculate the results
 
