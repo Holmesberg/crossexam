@@ -22,6 +22,7 @@ const instructions = {
   repair: [
     'Restore the approved behavior with the simplest durable repair. Consider whether the abstraction caused the fault. Prefer authoritative signals when their semantics and availability are verified.',
     'Return {"changes":{"relative/file.mjs":"complete replacement text"},"note":"public advice if useful"}. Only change listed edit paths. Repair the cause. Name a sturdier alternative if you see one.',
+    'Feedback marked unreliable stopped or disappeared on your candidate without a failed assertion. The code or the test may be at fault.',
     'No patches, placeholders, test detection or partial files. Ask the owner before choosing between consequential architectures.',
   ].join('\n'),
   attack: [
@@ -72,10 +73,14 @@ export function challenge(test, files, promises, name) {
   return { ...probe, basis: 'prior' };
 }
 
+// This item's promise, or another written one that the original kept.
+export const binding = ({ before }, basis) => basis === 'item' || (basis === 'written' && before === 'pass');
+
 export function verdict({ before, after, sameFailure }, basis, alreadyReturned) {
   if ([before, after].includes('invalid')) return 'inconclusive';
   if (after === 'pass') return 'holds';
-  if (basis === 'item' || (basis === 'written' && before === 'pass')) return 'required';
+  // Both send the repair back and block the branch. Only the first has demonstrated a defect.
+  if (binding({ before }, basis)) return after === 'fail' ? 'required' : 'unreliable';
   if (before === 'fail' && sameFailure) return basis === 'written' ? 'separate' : 'objection';
   return alreadyReturned ? 'objection' : 'return-once';
 }

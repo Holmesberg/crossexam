@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { fix } from '../src/fix/run.mjs';
+import { verdict } from '../src/fix/rules.mjs';
 import { createVerifier, evaluateProbePair, prove, verifyPackage, verifyRepair } from '../src/fix/verify.mjs';
 
 const image = process.env.CROSSEXAM_FIX_IMAGE || 'node:22-alpine';
@@ -114,6 +115,64 @@ test('Docker judges the public termination state on the 5-hour trial variants', 
   assert.equal(different.before, 'fail');
   assert.equal(different.after, 'fail');
   assert.equal(different.sameFailure, false);
+});
+
+test('whatever stops a test that ran on either version blocks the repair, and only proof counts as a failure', { timeout: 120000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cx-fix-stop-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const verifier = await createVerifier({ image, dir, timeoutMs: 20000 });
+  const files = { [file]: 'export const twice = n => 2 * n;\nexport const square = n => n;\nexport const half = n => n / 2;\n' };
+  // The candidate repairs square(), drops half() and goes wrong in its own way for each negative input of twice().
+  const changes = { [file]: `export function square(n) {
+    if (n === -5) throw new RangeError('negative');
+    if (n === -7) setTimeout(() => { throw new RangeError('negative'); }, 20);
+    return n * n;
+  }
+  export function twice(n) {
+    if (n === -1) throw Object.assign(new RangeError('negative'), { code: 400 });
+    if (n === -2) process.exit(0);
+    if (n === -3) return new Promise(() => {});
+    if (n === -4) return 8;
+    if (n === -6) return null;
+    if (n === -7) setTimeout(() => { throw new RangeError('negative'); }, 20);
+    return 2 * n;
+  }` };
+  const single = (body) => "test('case', async (t) => { " + body + ' });\n';
+  const repaired = 'assert.equal(square(3), 9);';
+  const typo = 'assert.equal(twise(1), 2);';
+  const forms = [
+    ['exception', single('assert.equal(twice(-1), -2);'), 'pass fail required'],
+    ['exception instead of a wrong answer', single('assert.equal(square(-5), 25);'), 'fail unreliable unreliable'],
+    ['the test trips over a wrong null', single("assert.equal(twice(-6).toFixed(), '-12');"), 'pass fail required'],
+    ['crash after the last test', single('assert.equal(square(-7), 49);'), 'pass unreliable unreliable'],
+    ['crash after the last test, passed before', single('assert.equal(twice(-7), -14);'), 'pass fail required'],
+    ['early exit', single('assert.equal(twice(-2), -4);'), 'pass fail required'],
+    ['never settles', single('assert.equal(await twice(-3), -6);'), 'pass fail required'],
+    ['subtest', single("await t.test('four', () => assert.equal(twice(-4), -8));"), 'pass fail required'],
+    ['subtest that never settles', single("await t.test('three', async () => assert.equal(await twice(-3), -6));"), 'pass fail required'],
+    ['suite that never settles', "test.describe('cases', () => { " + single('assert.equal(await twice(-3), -6);') + ' });', 'pass fail required'],
+    ['body of a suite', "test.describe('cases', () => { const got = twice(-1); " + single('assert.equal(got, -2);') + ' });', 'pass fail required'],
+    ['hook of a suite', "test.describe('cases', () => { test.after(() => { twice(-1); }); " + single('assert.equal(twice(3), 6);') + ' });', 'pass fail required'],
+    ['missing export', "import { half } from '../src/run.mjs';\n" + single('assert.equal(half(4), 2);'), 'pass fail required'],
+    ['beside a broken test', single('assert.equal(twice(-4), -8);') + "test('typo', () => { " + typo + ' });', 'pass fail required'],
+    ['callback', "test('case', (t, done) => { setTimeout(() => { assert.equal(square(3), 10); done(); }, 1); });", 'fail fail required'],
+    ['assertion in a hook', 'let got; test.afterEach(() => assert.equal(got, 10)); ' + single('got = square(3);'), 'fail fail required'],
+    ['assertion after the whole file', 'test.after(() => assert.equal(square(3), 9)); ' + single(''), 'fail pass holds'],
+    ['typo behind the repaired assertion', single(repaired + ' ' + typo), 'fail unreliable unreliable'],
+    ['subtest that starts only now', single(repaired + " await t.test('four', () => assert.equal(square(4), 16));"), 'fail pass holds'],
+    ['broken test', single(typo), 'invalid invalid inconclusive'],
+    ['broken test in a suite', "test.describe('cases', () => { " + single(typo) + ' });', 'invalid invalid inconclusive'],
+    ['missing await beside a repaired test', single(repaired) + "test('open', () => { assert.rejects(async () => 1, TypeError); });", 'fail unreliable unreliable'],
+    ['subtest that nobody awaits', single("t.test('three', async () => { await null; " + repaired + ' });'), 'fail unreliable unreliable'],
+    ['passes on both', single('assert.equal(twice(3), 6);'), 'pass pass holds'],
+  ];
+  const seen = [];
+  for (const [form, body] of forms) {
+    const source = "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { square, twice } from '../src/run.mjs';\n" + body;
+    const pair = await evaluateProbePair({ verifier, files, changes, probe: { kind: 'attack', path: 'test/attack.test.mjs', source } });
+    seen.push(form + ': ' + [pair.before, pair.after, verdict(pair, 'item', false)].join(' '));
+  }
+  assert.deepEqual(seen, forms.map(([form, , want]) => form + ': ' + want));
 });
 
 test('Docker bounds resources and rejects output floods, timeout, and incomplete work', { timeout: 120000 }, async (t) => {

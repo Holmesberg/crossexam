@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { identity, parseResults } from '../src/results.mjs';
 import reporter from '../src/fix/reporter.mjs';
+import { verdict } from '../src/fix/rules.mjs';
 import { evaluateProbePair, prove, verifyPackage, verifyRepair } from '../src/fix/verify.mjs';
 
 const old = 'test/current.test.mjs';
@@ -110,14 +111,77 @@ test('a removed test cannot masquerade as a pass, and a new failure cannot masqu
   assert.deepEqual([attack.before, attack.after, attack.sameFailure], ['fail', 'fail', false]);
 });
 
+test('a counterexample is compared test by test, and a crash is told apart from a failed assertion', async () => {
+  const file = 'test/attack.test.mjs';
+  const row = (name, outcome, ancestry = []) => ({ ...observe(file, outcome).tests[0], name, ancestry });
+  const because = (failureType, test, extra) => ({ ...test, ...extra, error: { ...test.error, failureType } });
+  const [a, wrong, crash] = ['passed', 'fail', 'crash'].map((outcome) => row('a', outcome));
+  const [typo, inside] = [row('typo', 'crash'), row('b', 'crash', ['cases'])];
+  const parent = because('subtestsFailed', row('cases', 'crash'));
+  const cut = because('cancelledByParent', inside, { outcome: 'cancelled' });
+  cut.error.message = 'test did not finish before its parent and was cancelled';
+  const failed = { failures: [{ type: 'file', file, error: { code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', message: 'test failed' } }] };
+  const suite = { tests: [inside], suites: [{ ...parent, suite: true }] };
+  const whole = because('hookFailed', wrong, { name: '/app/' + file });
+  const check = (before, after, basis, ran) => evaluateProbePair({ ...prepare, ran, probe: { path: file, kind: 'attack', source: 'attack', basis },
+    verifier: mock((run, kind, variant) => Object.assign(run, [variant === 'base' ? before : after].map((x) => Array.isArray(x) ? { tests: x } : x)[0])) });
+  for (const [about, before, after, seen, item, written, prior] of [
+    ['wrong answer', [a], [wrong], 'pass fail', 'required', 'required', 'return-once'],
+    ['exception', [a], [crash], 'pass fail', 'required', 'required', 'return-once'],
+    ['never settles', [a], [because('cancelledByParent', crash, { outcome: 'cancelled' })], 'pass fail', 'required', 'required', 'return-once'],
+    ['missing export', [a], { tests: [], ...failed }, 'pass fail', 'required', 'required', 'return-once'],
+    ['no result at all', [a], [], 'pass fail', 'required', 'required', 'return-once'],
+    ['crash after the last test', [a], { tests: [a], ...failed }, 'pass fail', 'required', 'required', 'return-once'],
+    ['crash after the last test, now repaired', [wrong], { tests: [a], ...failed }, 'pass unreliable', 'unreliable', 'unreliable', 'return-once'],
+    ['crash after the last test, beside an old failure', [a, row('b', 'fail')], { tests: [a, row('b', 'fail')], ...failed }, 'fail fail', 'required', 'unreliable', 'return-once'],
+    ['crash after the last test on both', { tests: [a], ...failed }, { tests: [a], ...failed }, 'fail unreliable', 'unreliable', 'separate', 'objection'],
+    ['skipped by the candidate', [a], [row('a', 'skipped')], 'pass fail', 'required', 'required', 'return-once'],
+    ['wrong in a subtest', [row('b', 'passed', ['cases']), row('cases', 'passed')], [row('b', 'fail', ['cases']), parent], 'pass fail', 'required', 'required', 'return-once'],
+    ['beside a broken test', [a, typo], [wrong, typo], 'pass fail', 'required', 'required', 'return-once'],
+    ['still wrong', [wrong], [wrong], 'fail fail', 'required', 'separate', 'objection'],
+    ['still wrong, in a callback', [because('uncaughtException', wrong)], [because('uncaughtException', wrong)], 'fail fail', 'required', 'separate', 'objection'],
+    ['still wrong, in a hook', [because('hookFailed', wrong)], [because('hookFailed', wrong)], 'fail fail', 'required', 'separate', 'objection'],
+    ['still wrong, checked after the whole file', [row('b', 'passed'), whole], [row('b', 'passed'), whole], 'fail fail', 'required', 'separate', 'objection'],
+    ['wrong, then an exception', [wrong], [crash], 'fail unreliable', 'unreliable', 'return-once', 'return-once'],
+    ['a new exception beside an old failure', [wrong, row('b', 'fail')], [wrong, row('b', 'crash')], 'fail fail', 'required', 'return-once', 'return-once'],
+    ['an exception, then wrong', [crash], [wrong], 'fail fail', 'required', 'return-once', 'return-once'],
+    ['loads only now, wrong', { tests: [], ...failed }, [wrong], 'fail fail', 'required', 'return-once', 'return-once'],
+    ['old failure beside a repaired test', [wrong, row('b', 'fail')], [a, row('b', 'fail')], 'fail fail', 'required', 'separate', 'objection'],
+    ['repaired', [wrong], [a], 'fail pass', 'holds', 'holds', 'holds'],
+    ['repaired, checked after the whole file', [row('b', 'passed'), whole], [row('b', 'passed')], 'fail pass', 'holds', 'holds', 'holds'],
+    ['an exception, now fine', [crash], [a], 'fail pass', 'holds', 'holds', 'holds'],
+    ['subtest that starts only now', [row('cases', 'fail')], [row('b', 'passed', ['cases']), row('cases', 'passed')], 'fail pass', 'holds', 'holds', 'holds'],
+    ['broken test', [typo], [typo], 'invalid invalid', 'inconclusive', 'inconclusive', 'inconclusive'],
+    ['broken test in a suite', suite, suite, 'invalid invalid', 'inconclusive', 'inconclusive', 'inconclusive'],
+    ['broken subtest', [inside, parent], [inside, parent], 'invalid invalid', 'inconclusive', 'inconclusive', 'inconclusive'],
+    ['broken test beside a repaired one', [wrong, typo], [a, typo], 'invalid invalid', 'inconclusive', 'inconclusive', 'inconclusive'],
+    ['subtest that nobody awaits', [row('b', 'fail', ['cases']), parent], [cut, parent], 'fail unreliable', 'unreliable', 'return-once', 'return-once'],
+    ['a test is gone without a crash', [a, row('b', 'passed')], [a], 'pass unreliable', 'unreliable', 'unreliable', 'return-once'],
+  ]) {
+    const { before: was, after: is } = await check(before, after, 'item');
+    assert.equal(was + ' ' + is, seen, about);
+    const actions = [];
+    for (const basis of ['item', 'written', 'prior']) actions.push(verdict(await check(before, after, basis), basis, false));
+    assert.deepEqual(actions, [item, written, prior], about);
+  }
+  // What an earlier candidate showed still counts.
+  for (const [first, after, want] of [
+    [undefined, [crash], 'inconclusive'], [[wrong], [crash], 'unreliable'], [[a], [crash], 'unreliable'],
+    [[a], [row('b', 'passed')], 'unreliable'], [[a, whole, typo], [a, typo], 'inconclusive'],
+  ]) {
+    const pair = await check([crash], after, 'item', first && (await check([crash], first, 'item')).ran);
+    assert.equal(verdict(pair, 'item', false), want);
+  }
+});
+
 test('the supervisor distinguishes assertion data with identical first lines', async () => {
-  async function failure(actual) {
+  async function failure(actual, code = 'ERR_ASSERTION') {
     let output = '';
     for await (const line of reporter([
       { type: 'test:start', data: { nesting: 0, name: 'red' } },
       { type: 'test:fail', data: { nesting: 0, name: 'red', file: old, details: { error: {
         code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure',
-        cause: { code: 'ERR_ASSERTION', message: 'expected total', actual, expected: 3 },
+        cause: { code, message: 'expected total', actual, expected: 3 },
       } } } },
       { type: 'test:plan', data: { nesting: 0, count: 1 } },
     ])) output += line;
@@ -126,6 +190,7 @@ test('the supervisor distinguishes assertion data with identical first lines', a
   const a = await failure(2);
   assert.equal(a.code, 'ERR_ASSERTION');
   assert.notEqual(a.message, (await failure(1)).message);
+  assert.equal((await failure(1, 404)).code, '404');
 });
 
 test('the package gate checks old tests, original probes and adopted attacks together', async () => {

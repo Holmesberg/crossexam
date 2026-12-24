@@ -146,7 +146,9 @@ export async function createVerifier({ image, dir, timeoutMs = 120000 }) {
         throw new Error('Interrupted Docker test run (' + (result.error || result.code) + '). See ' + receipt);
       }
       const parsed = parseResults(stdout);
-      if (!exitExplained(result.code, parsed) || stable([...tests].sort()) !== stable(parsed.files)) {
+      // Node reports a suite whose own body or hook failed, but it can still exit with 0.
+      const explained = [parsed, { ...parsed, suites: [] }].some((r) => exitExplained(result.code, r));
+      if (!explained || stable([...tests].sort()) !== stable(parsed.files)) {
         throw new Error('Incomplete or inconsistent test results. See ' + receipt);
       }
       writeJson(receipt, { ...meta, ...status, status: 'observed', parsed });

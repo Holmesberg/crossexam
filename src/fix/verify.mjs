@@ -1,6 +1,7 @@
 import { identity } from '../results.mjs';
 import { sha256, stable } from '../util.mjs';
 import { validateFiles } from './docker.mjs';
+import { verdict } from './rules.mjs';
 export { createVerifier } from './docker.mjs';
 
 const required = ['visible', 'neighbor', 'hidden', 'reserve'];
@@ -57,39 +58,86 @@ function signature(run) {
   return digest([...run.tests, ...run.suites].map((r) => [identity(r), r.suite, r.outcome, r.error ?? null]).sort());
 }
 
+// What one test shows on one version. Only an assertion can fail, wherever the test makes
+// it. A parent that fails through its subtests alone has passed itself, and they have their
+// own results. A subtest that nobody awaits is cut off when its parent ends, so it shows
+// nothing.
+const judged = (state) => state === 'pass' || state === 'fail';
+function state({ outcome, error }) {
+  if (outcome === 'passed' || (outcome === 'failed' && error.failureType === 'subtestsFailed')) return 'pass';
+  if (outcome === 'cancelled' && /did not finish before its parent/.test(error?.message)) return 'unknown';
+  return outcome === 'failed' && error.code === 'ERR_ASSERTION' ? 'fail' : 'stopped';
+}
+
+// The file takes part as one more test. Node lists it under its full path only when a hook
+// of the whole file fails. Once a test has failed it reports the file only for some crashes.
+function results(run, file) {
+  const rows = [...run.tests, ...run.suites];
+  const whole = run.failures.length || !run.tests.length ? 'stopped'
+    : rows.some((r) => ['failed', 'cancelled'].includes(r.outcome)) ? 'unknown' : 'pass';
+  const name = (r) => !r.ancestry.length && r.name.endsWith('/' + file) ? file : stable([identity(r), r.suite]);
+  return { [file]: { state: whole, error: digest([whole, run.failures]) },
+    ...Object.fromEntries(rows.map((r) => [name(r), { state: state(r), error: digest(r.error ?? null) }])) };
+}
+
 async function observe(verifier, files, probe, repeats) {
   const snapshots = [];
   const input = withProbe(files, probe);
   for (let i = 0; i < repeats; i++) {
     const run = await verifier.run({ files: input, tests: [probe.path] });
-    const invalid = broken(run) || !run.tests.length || [...run.tests, ...run.suites].some((r) =>
-      !['failed', 'passed'].includes(r.outcome) || (!r.suite && r.outcome === 'failed'
-        && (r.error.code !== 'ERR_ASSERTION' || r.error.failureType !== 'testCodeFailure')));
-    const outcome = invalid ? 'invalid' : run.tests.some((r) => r.outcome === 'failed') ? 'fail' : 'pass';
-    snapshots.push({ outcome, signature: signature(run), population: digest(population(run)), receipt: run.receipt });
+    const tests = results(run, probe.path);
+    const { [probe.path]: whole, ...own } = tests;
+    const states = Object.values(own).map((t) => t.state);
+    const outcome = !states.every(judged) ? 'invalid' : whole.state === 'pass' ? 'pass'
+      : whole.state === 'unknown' && states.includes('fail') ? 'fail' : 'invalid';
+    snapshots.push({ outcome, tests, signature: signature(run), population: digest(population(run)), receipt: run.receipt });
   }
-  const { outcome, signature: value, population: names } = snapshots[0];
+  const { outcome, tests, signature: value, population: names } = snapshots[0];
   return {
-    path: probe.path, kind: probe.kind, signature: value, population: names,
+    path: probe.path, kind: probe.kind, signature: value, population: names, tests,
     outcome: snapshots.every((s) => s.signature === value && s.outcome === outcome) ? outcome : 'invalid',
     receipts: snapshots.map((s) => s.receipt),
   };
 }
 
-function pair(left, right) {
+// Compare test by test, so that a broken one cannot hide another. A failed assertion is a
+// failure, and so is whatever stops a test that passed on the original. Any other test that
+// ran on some version and gives no result now is unreliable. That proves no defect, but it
+// cannot support the repair either. One that never ran proves nothing. The most serious
+// result decides for the whole file.
+const serious = ['required', 'unreliable', 'return-once', 'objection', 'separate', 'inconclusive'];
+function pair(left, right, basis = 'item', earlier = []) {
+  const names = [...new Set([earlier, Object.keys(left.tests), Object.keys(right.tests)].flat())];
+  const ran = (name) => earlier.includes(name) || judged(left.tests[name]?.state) || judged(right.tests[name]?.state);
+  const rows = names.flatMap((name) => {
+    const [old, now] = [left.tests[name], right.tests[name]];
+    // The file has run once one of its tests has. A failed test can hide what became of the file.
+    if (name === right.path ? now.state === 'unknown' || !names.some(ran) : !ran(name)) return [];
+    // A missing test was stopped if its file was. Otherwise nobody knows why it is gone.
+    const result = now?.state ?? (right.tests[right.path].state === 'stopped' ? 'stopped' : 'unknown');
+    // A failed test on the original leaves only the absence of a reported crash. That is enough to
+    // hold the candidate to it, but not to prove that the candidate broke it.
+    const quiet = name === right.path && old.state === 'unknown' && Object.values(left.tests).some((t) => judged(t.state));
+    const before = quiet || old?.state === 'pass' ? 'pass' : 'fail';
+    const after = judged(result) ? result : old?.state === 'pass' && result === 'stopped' ? 'fail' : 'unreliable';
+    return { before, after, sameFailure: after !== 'pass' && old?.error === now?.error };
+  });
+  if (rows.length < names.length) rows.push({ before: 'invalid', after: 'invalid' });
+  const decisive = serious.map((action) => rows.find((row) => verdict(row, basis) === action)).find(Boolean)
+    ?? { before: rows.every((row) => row.before === 'pass') ? 'pass' : 'fail', after: 'pass' };
   return {
-    path: left.path, kind: left.kind, before: left.outcome, population: left.population,
-    after: left.population === right.population ? right.outcome : 'invalid',
-    sameFailure: left.outcome === 'fail' && right.outcome === 'fail' && left.signature === right.signature,
-    receipts: [...left.receipts, ...right.receipts],
+    path: left.path, kind: left.kind, sameFailure: false, ...decisive,
+    ran: names.filter((name) => earlier.includes(name) || judged(right.tests[name]?.state)),
+    population: right.population, receipts: [...left.receipts, ...right.receipts],
   };
 }
 
-export async function evaluateProbePair({ verifier, files, changes, probe }) {
+// `ran` names the tests of this probe that ran on an earlier candidate.
+export async function evaluateProbePair({ verifier, files, changes, probe, ran }) {
   const after = candidate(files, changes, Object.keys(changes));
   const left = await observe(verifier, files, probe, 1);
   const right = await observe(verifier, after, probe, 1);
-  return pair(left, right);
+  return pair(left, right, probe.basis, ran);
 }
 
 const baselineTests = (verifier, files, tests) => tests.length
@@ -144,7 +192,11 @@ export async function verifyRepair({ verifier, files, tests, probes, changes, al
   const reasons = compareOld(proof.old, old, oldFailures);
   const checks = [];
   for (const [index, probe] of probes.entries()) {
-    const result = pair(proof.probes[index], await observe(verifier, after, probe, 1));
+    const right = await observe(verifier, after, probe, 1);
+    const result = pair(proof.probes[index], right);
+    // An approved example must still consist of the same tests, unless its file was stopped.
+    if (result.after !== 'fail' && right.population !== proof.probes[index].population
+      && right.tests[right.path].state !== 'stopped') result.after = 'invalid';
     if (!passed(result.after)) reasons.push(probe.kind + ' observed ' + result.after);
     checks.push(result);
   }

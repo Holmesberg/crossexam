@@ -31,11 +31,12 @@ function diagnostic(message) {
   }
 }
 
-// Node 22 reports an error outside any test, such as a crash while the file loads, only as this diagnostic.
+// Node 22 reports an error outside any test, such as a crash while the file loads or one after a test
+// has ended, only as this diagnostic. Node 20 names the file only in the message.
 // When a test in the file also failed, nothing else in the results shows it.
 function stray(message) {
-  const match = /^Error: A resource generated asynchronous activity after the test ended\. This activity created the error "([\s\S]*)" which triggered an (?:uncaughtException|unhandledRejection) event/.exec(message);
-  return match && (diagnostic(match[1]) ?? { message: short(match[1]) });
+  const match = /^Error: (?:A resource|Test "[\s\S]*?"(?: at (.+):\d+:\d+)?) generated asynchronous activity after the test ended\. This activity created the error "([\s\S]*)" (?:which|and would have caused the test to fail, but instead) triggered an (?:uncaughtException|unhandledRejection) event/.exec(message);
+  return match && { file: match[1], cause: diagnostic(match[2]) ?? { message: short(match[2]) } };
 }
 
 function failure(error) {
@@ -71,9 +72,10 @@ export default async function* report(source) {
       const cause = diagnostic(data.message);
       if (cause) causes.set(relative(data.entryFile ?? data.file), cause);
     }
-    if (type === 'test:diagnostic' && data.nesting === 0 && data.file) {
-      const cause = stray(data.message);
-      if (cause) strays.set(relative(data.entryFile ?? data.file), cause);
+    if (type === 'test:diagnostic' && data.nesting === 0) {
+      const found = stray(data.message);
+      const file = data.entryFile ?? data.file ?? found?.file;
+      if (found && file) strays.set(relative(file), found.cause);
     }
     // Unlike test:complete, these events are in tree order even with concurrent tests.
     if (type === 'test:start') names[data.nesting] = data.name;

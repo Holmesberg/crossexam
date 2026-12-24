@@ -30,12 +30,16 @@ function setup(t) {
       const code = files['calendar.mjs'];
       const rows = tests.map(file => {
         const marker = files[file];
-        const red = (code.startsWith('export') && ['data-visible','data-hidden','data-reserve'].includes(marker))
+        const red = (code.startsWith('export') && ['data-visible','data-hidden','data-reserve','counterexample typo','counterexample again'].includes(marker))
           || (code === 'sound' && ['next-visible','next-hidden','next-reserve'].includes(marker))
           || (code === 'shortcut' && marker === 'data-hidden')
-          || (code === 'hasty' && marker === 'counterexample');
-        return { file, name: 'test', ancestry: [], ordinal: 1, suite: false, outcome: red ? 'failed' : 'passed',
-          ...(red && { error: { code: 'ERR_ASSERTION', failureType: 'testCodeFailure', message: 'private details' } }) };
+          || (code.startsWith('hasty') && marker.startsWith('counterexample'));
+        const crash = (code === 'brittle' && marker === 'data-hidden')
+          || (code === 'fragile' && ['counterexample', 'counterexample again'].includes(marker))
+          || ['counterexample typo', 'counterexample broken'].includes(marker);
+        const name = code === 'sound' && marker === 'counterexample renamed' ? 'other' : 'test';
+        return { file, name, ancestry: [], ordinal: 1, suite: false, outcome: red || crash ? 'failed' : 'passed',
+          ...((red || crash) && { error: { code: red ? 'ERR_ASSERTION' : 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', message: 'private details' } }) };
       });
       return { tests: rows, suites: [], failures: [], files: tests, code: Number(rows.some(x => x.error)) };
     },
@@ -79,6 +83,62 @@ test('stage 3 preserves staged edits, publishes exactly the checked source and c
   assert.ok(summary.includes(r.branch.commit));
   assert.match(summary, /Challenge · required \| pass \| fail/);
   assert.match(summary, /Combined suite · preserved/);
+});
+
+test('an exception that only the candidate throws sends the repair back, in a proof test and in a counterexample', async t => {
+  const { prompts, play } = setup(t);
+  const r = await play([proof, repair('brittle'), repair('fragile'), { tests: [{ source: 'counterexample', promise: 0 }] }, repair('sound'), attack]);
+  assert.equal(r.status, 'review', r.message);
+  assert.deepEqual(prompts.map(p => p.lane), ['codex','claude','claude','codex','claude','codex']);
+  assert.deepEqual(prompts[2].payload.failedExamples, [{ promise: request.promises[0] }]);
+  assert.equal(prompts[4].payload.feedback[0].probe.source, 'counterexample');
+  assert.doesNotMatch(JSON.stringify(prompts), /data-hidden|private details/);
+  assert.match(fs.readFileSync(path.join(r.dir, 'report.md'), 'utf8'), /hidden \| fail \| unreliable[^]+Challenge · required \| pass \| fail/);
+});
+
+const actions = r => JSON.parse(fs.readFileSync(path.join(r.dir, 'report.json'))).attempts.map(a => a.attacks.map(x => x.action).join(' '));
+
+test('weaker objections go back together once and never block the last attempt', async t => {
+  const { prompts, play } = setup(t);
+  const weak = { tests: [{ source: 'counterexample' }, { source: 'counterexample too' }] };
+  const kept = await play([proof, repair('hasty'), weak, repair('hasty again'), attack]);
+  assert.equal(kept.status, 'review', kept.message);
+  assert.deepEqual(actions(kept), ['return-once return-once', 'objection objection']);
+  assert.deepEqual(prompts[3].payload.feedback.map(f => f.probe.source), ['counterexample', 'counterexample too']);
+  const last = await play([proof, repair('shortcut'), repair('shortcut'), repair('hasty'), weak]);
+  assert.equal(last.status, 'review', last.message);
+  assert.equal(last.objections, 2);
+  // The second one holds at first. It can still go back when a later repair breaks it.
+  const mixed = { tests: [{ source: 'counterexample', promise: 0 }, { source: 'counterexample too' }] };
+  const later = await play([proof, repair('fragile'), mixed, repair('hasty'), repair('sound'), attack]);
+  assert.equal(later.status, 'review', later.message);
+  assert.deepEqual(actions(later), ['required holds', 'required return-once', 'holds holds']);
+});
+
+test('unreliable evidence blocks the branch without rejecting the repair as defective', async t => {
+  const { prompts, play } = setup(t);
+  const tests = (...sources) => ({ tests: sources.map(source => ({ source, promise: 0 })) });
+  const both = await play([proof, repair('fragile'), tests('counterexample', 'counterexample broken'), repair('sound'), attack]);
+  assert.equal(both.status, 'review', both.message);
+  assert.deepEqual(actions(both), ['required inconclusive', 'holds inconclusive']);
+  // It fails by assertion on the original and stops at its own mistake once the repair is right.
+  const question = 'The counterexample calls a function that does not exist. Should it count?';
+  const typo = await play([proof, repair('sound'), tests('counterexample typo'), { question }]);
+  assert.deepEqual([typo.status, typo.message, actions(typo)], ['question', question, ['unreliable']]);
+  assert.equal(prompts.at(-1).payload.feedback[0].action, 'unreliable');
+  // Crashing instead of answering wrongly is no way out.
+  const worse = await play([proof, repair('hasty'), tests('counterexample again'), repair('fragile'), repair('fragile')]);
+  const unproven = 'A required challenge gives no reliable result. The last repair is unproven, not shown to be defective.';
+  assert.deepEqual([worse.status, worse.message, worse.branch, actions(worse)], ['question', unproven, undefined, ['required', 'unreliable', 'unreliable']]);
+  assert.match(fs.readFileSync(path.join(worse.dir, 'report.md'), 'utf8'), /Challenge · unreliable \| fail \| unreliable[^]+without demonstrating a defect/);
+  // One demonstrated defect on the last candidate is enough to set it aside.
+  const mixed = await play([proof, repair('hasty'), tests('counterexample', 'counterexample again'), repair('fragile'), repair('fragile')]);
+  assert.deepEqual([mixed.status, actions(mixed).at(-1)], ['set-aside', 'required unreliable']);
+  // The same holds when a counterexample that sent a repair back is gone afterwards.
+  const gone = await play([proof, repair('hasty'), tests('counterexample renamed'), repair('sound'), repair('sound')]);
+  assert.deepEqual([gone.status, gone.message, gone.branch], ['question', unproven, undefined]);
+  const never = await play([proof, repair('sound'), tests('counterexample renamed'), repair('sound'), repair('sound')]);
+  assert.deepEqual([never.status, never.branch, actions(never)], ['question', undefined, ['unreliable', 'unreliable', 'unreliable']]);
 });
 
 test('two accepted fixes retain prior regression files without sending verification-only sources', async t => {

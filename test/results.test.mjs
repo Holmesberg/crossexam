@@ -170,6 +170,17 @@ test("a file that crashes while loading only on the candidate is the candidate's
   assert.equal(summarize(reversed).counts.preserved, 0);
 });
 
+test('a crash after the last test shows beside a failed test', (t) => {
+  const late = pass + " test('broken', () => { throw Error('x'); }); test('late', () => { BODY });";
+  const baseline = run(t, { 'late.mjs': late.replace('BODY', '') }, 1);
+  assert.deepEqual(baseline.failures, []);
+  for (const body of ["setTimeout(() => { throw new RangeError('too late'); }, 20);", "setTimeout(() => Promise.reject(new RangeError('too late')), 20);"]) {
+    const candidate = run(t, { 'test/late.mjs': late.replace('BODY', body) }, 1);
+    assert.deepEqual(candidate.tests.map((row) => row.outcome), ['passed', 'failed', 'passed']);
+    assert.deepEqual(candidate.failures.map((row) => [row.file, row.error.message]), [['test/late.mjs', 'too late']]);
+  }
+});
+
 test('a file that exits successfully before its tests finish is never a pass', (t) => {
   const later = "test('later', async () => { await new Promise((resolve) => setTimeout(resolve, 60)); BODY });";
   const baseline = run(t, { 'early.mjs': pass + later.replace('BODY', '') });

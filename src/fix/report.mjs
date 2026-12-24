@@ -26,6 +26,8 @@ export function reviewSummary(r) {
       for (const p of a.check.probes) lines.push('| ' + p.kind + ' | ' + p.before + ' | ' + p.after + ' |');
       for (const { pair, action } of a.attacks) lines.push('| Challenge · ' + action + ' | ' + pair.before + ' | ' + pair.after + ' |');
       lines.push('');
+      if (a.check.probes.some(p => p.after === 'unreliable') || a.attacks.some(x => x.action === 'unreliable'))
+        lines.push('An unreliable check ran on some version and stopped or disappeared here. It blocks the branch without demonstrating a defect.', '');
       if (a.check.reasons.length) lines.push(quote(a.check.reasons.join('\n')), '');
     }
     if (a.review) lines.push('Fresh review', '', quote(a.review), '');

@@ -6,7 +6,7 @@ import { inside, resolvedPath } from '../verify-policy.mjs';
 import { repository } from './repository.mjs';
 import { reviewSummary } from './report.mjs';
 import { preflight, participate } from './participants.mjs';
-import { answer, challenge, disclosure, examples, OwnerDecision, promptFor, verdict } from './rules.mjs';
+import { answer, binding, challenge, disclosure, examples, OwnerDecision, promptFor, verdict } from './rules.mjs';
 import { createVerifier, evaluateProbePair, prove, verifyPackage, verifyRepair } from './verify.mjs';
 
 const live = { preflight, participate, createVerifier };
@@ -101,6 +101,8 @@ export async function fix({ repo, state, image, request, approve, disclose }, se
       const visible = probes.find(p => p.kind === 'visible');
       let returned = !!previous?.returned;
       const maxAttempts = previous ? 1 : 3;
+      // The tests of each counterexample that ran on an earlier candidate.
+      const ran = new Map();
       for (let turn = 1; turn <= maxAttempts; turn++) {
         const repair = await ask('repair', { edit: allowed, visible, previous: last, feedback,
           failedExamples: disclosure(probes, counts, promises) });
@@ -119,35 +121,35 @@ export async function fix({ repo, state, image, request, approve, disclose }, se
         // Old results and new examples run separately. Keep hidden output private.
         for (const reason of check.reasons) if (!/^(visible|neighbor|hidden|reserve) observed /.test(reason))
           feedback.push(verifyOnly.length ? 'The frozen suite changed its behavior.' : reason);
-        const review = async (probe, repeat) => {
-          const pair = await evaluateProbePair({ verifier, files, changes, probe });
-          const action = verdict(pair, probe.basis, returned || repeat);
+        // One return carries every weaker objection of this turn. The last attempt cannot go back.
+        const spent = returned || turn === maxAttempts;
+        const review = async (probe) => {
+          const pair = await evaluateProbePair({ verifier, files, changes, probe, ran: ran.get(probe.path) });
+          ran.set(probe.path, pair.ran);
+          const action = verdict(pair, probe.basis, spent);
           attempt.attacks.push({ probe, pair, action });
-          if (action === 'required' || action === 'return-once') {
+          if (['required', 'unreliable', 'return-once'].includes(action)) {
             feedback.push({ action, probe });
             if (action === 'return-once') returned = report.returned = true;
           }
-          if (['objection', 'separate', 'inconclusive'].includes(action)) report.objections.push({ turn, probe, action });
-          if (repeat && probe.required && (pair.after === 'invalid' || pair.population !== probe.population))
-            throw new OwnerDecision('A required challenge no longer runs consistently.');
-          if (!repeat && !['inconclusive', 'separate'].includes(action)) {
-            const required = probe.basis === 'item' || (probe.basis === 'written' && pair.before === 'pass');
-            challenges.push({ ...probe, required, population: pair.population });
-          }
-          if (repeat && probe.required && pair.after !== 'pass' && action !== 'required') feedback.push({ action: 'required', probe });
+          if (['objection', 'separate', 'inconclusive'].includes(action)
+            && !report.objections.some(o => o.probe.path === probe.path && o.action === action)) report.objections.push({ turn, probe, action });
         };
-        for (const probe of challenges) await review(probe, true);
+        for (const probe of challenges) await review(probe);
         save();
         if (!check.valid || feedback.length) continue;
 
         const attack = await ask('attack', { candidate: changes, advice: repair.note });
         attempt.review = attack.note;
         for (const [n, test] of attack.tests.entries()) {
-          await review(challenge(test, shown, promises, id + '-' + turn + '-' + n), false);
+          const probe = challenge(test, shown, promises, id + '-' + turn + '-' + n);
+          challenges.push(probe);
+          await review(probe);
         }
         save();
         if (feedback.length) continue;
-        const pack = [...probes, ...challenges.filter(p => p.required)];
+        const adopted = attempt.attacks.filter(({ probe, pair }) => pair.after === 'pass' && binding(pair, probe.basis));
+        const pack = [...probes, ...adopted.map(({ probe, pair }) => ({ ...probe, population: pair.population }))];
         const joint = attempt.package = await verifyPackage({ ...params, probes: pack });
         save();
         if (!joint.valid || joint.candidate !== sha256(stable({ ...files, ...changes, ...Object.fromEntries(pack.map(p => [p.path, p.source])) })))
@@ -157,6 +159,9 @@ export async function fix({ repo, state, image, request, approve, disclose }, se
         break;
       }
       if (!report.branch) {
+        // Nothing failed on the last candidate. It lacks reliable evidence, so it isn't rejected as defective.
+        if (report.attempts.at(-1).check.valid && feedback.every(f => f.action === 'unreliable'))
+          throw new OwnerDecision('A required challenge gives no reliable result. The last repair is unproven, not shown to be defective.');
         report.status = 'set-aside';
         report.message = 'Repair budget reached. Review the evidence.';
       }

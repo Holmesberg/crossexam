@@ -20,7 +20,7 @@ async function* bounded(source) {
         { customInspect: false, sorted: true, depth: 10 });
       const signature = createHash('sha256').update(detail).digest('hex');
       yield { type, data: { ...data, details: { ...data.details, error: {
-        code: cause.code ?? err.code, failureType: err.failureType, exitCode: err.exitCode, signal: err.signal,
+        code: cause.code == null ? err.code : String(cause.code), failureType: err.failureType, exitCode: err.exitCode, signal: err.signal,
         message: signature + ' ' + (cause.message ?? err.message ?? ''),
       } } } };
     } else yield event;
