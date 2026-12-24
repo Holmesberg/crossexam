@@ -51,7 +51,7 @@ export function validateImports(imports) {
   }
 }
 
-export function createSandbox({ dir, invoke }) {
+export function localDocker({ dir, invoke }) {
   const dockerConfig = path.join(dir, 'docker-config');
   fs.mkdirSync(dockerConfig);
   const localSocket = process.platform === 'win32' ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock';
@@ -65,6 +65,11 @@ export function createSandbox({ dir, invoke }) {
     return id;
   }
 
+  return { docker, localSocket, imageId };
+}
+
+export function createSandbox({ dir, invoke }) {
+  const { docker, localSocket, imageId } = localDocker({ dir, invoke });
   const application = (name, network) => [
     'run', '--pull', 'never', '--rm', '--name', name, '--network', network, '--init',
     '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--shm-size', '1g',
