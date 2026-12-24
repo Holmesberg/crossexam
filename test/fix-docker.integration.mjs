@@ -1,13 +1,65 @@
 // Local only. Requires a running Linux Docker engine and an already available
 // Node image. CrossExam never pulls or builds images to judge a repair.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { fix } from '../src/fix/run.mjs';
 import { createVerifier, evaluateProbePair, prove, verifyPackage, verifyRepair } from '../src/fix/verify.mjs';
 
 const image = process.env.CROSSEXAM_FIX_IMAGE || 'node:22-alpine';
+
+test('the recorded repair survives the controller, actual Docker and a fresh Git handoff', { timeout: 240000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cx-handoff-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  const example = name => fileURLToPath(new URL('../examples/fix-demo/' + name, import.meta.url));
+  const record = JSON.parse(fs.readFileSync(example('record.json')));
+  const request = JSON.parse(fs.readFileSync(example('request.json')));
+  const repo = path.join(dir, 'calendar');
+  execFileSync(process.execPath, [example('setup.mjs'), repo]);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+  const original = git('rev-parse', 'HEAD');
+  for (const [file, text] of Object.entries(record.before)) assert.equal(git('show', 'HEAD:' + file), text);
+
+  // Replay only the executable work from each role. No CLI, sign-in or model.
+  const answers = [
+    Object.fromEntries(record.probes.map(({ kind, promise, source, category }) => [kind, { promise, source, category }])),
+    { changes: record.changes },
+    { tests: [] },
+  ];
+  let i = 0;
+  const services = {
+    createVerifier,
+    preflight: async lane => ({ lane }),
+    participate: async ({ lane, prompt }) => {
+      assert.equal(lane, ['codex', 'claude', 'codex'][i]);
+      assert.doesNotMatch(prompt, /reversed adjacency|zero-boundary adjacency|reversed order/i);
+      return { text: JSON.stringify(answers[i++]), session: 'offline-' + i, valid: true };
+    },
+  };
+  const input = { request, repo, image, state: path.join(dir, 'private') };
+  const { approval } = await fix(input, services);
+  const outcome = await fix({ ...input, approve: approval }, services);
+  assert.equal(outcome.status, 'review', outcome.message);
+  assert.equal(i, 3);
+  assert.equal(git('rev-parse', 'HEAD'), original);
+  assert.equal(git('status', '--porcelain'), '');
+  const ref = outcome.branch.name;
+  assert.equal(git('rev-parse', ref + '^'), original);
+  assert.equal(git('show', ref + ':calendar.mjs'), record.changes['calendar.mjs']);
+  for (const probe of record.probes) {
+    assert.equal(git('show', ref + ':test/cx-' + outcome.id + '-' + probe.kind + '.test.mjs'), probe.source);
+  }
+  const report = JSON.parse(fs.readFileSync(path.join(outcome.dir, 'report.json')));
+  const combined = JSON.parse(fs.readFileSync(report.attempts[0].package.receipt));
+  assert.equal(combined.parsed.tests.length, 6);
+  assert.ok(combined.parsed.tests.every(r => r.outcome === 'passed'));
+  assert.deepEqual(combined.syntax, ['calendar.mjs']);
+});
+
 const file = 'src/run.mjs';
 const old = 'test/old.test.mjs';
 const trial = (pattern) => 'export const end = message => /usage limit|' + pattern + '/i.test(message) ? "paused" : "failed";';
