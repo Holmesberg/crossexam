@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { loadProfile } from '../src/profile.mjs';
+import { createRun } from '../src/store.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'bin', 'crossexam.mjs');
@@ -139,6 +141,55 @@ test('resume does not trust the profile a saved run names', () => {
   const missing = spawnSync(process.execPath, [cli, 'resume', id], { cwd: dir, encoding: 'utf8' });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /profile this run used is missing/);
+});
+
+test('a discovered profile can tighten limits, only an explicit profile may raise them', () => {
+  const { dir } = setup(true);
+  const name = 'crossexam.json';
+  const write = budget => fs.writeFileSync(path.join(dir, name), JSON.stringify({ budget }));
+  write({ maxAgents: 3, agentMinutes: 0.1 });
+  assert.equal(loadProfile(undefined, dir).profile.budget.maxAgents, 3);
+  for (const budget of [
+    { maxAgents: 13 }, { totalMinutes: 181 }, { agentMinutes: 31 },
+    { maxParallel: 3 }, { poolActive: 2 }, { pools: { claude: { maxActive: 2 } } },
+  ]) {
+    write(budget);
+    assert.throws(() => loadProfile(undefined, dir), /--profile/);
+    assert.deepEqual(loadProfile(name, dir).profile.budget, budget);
+  }
+  for (const budget of [
+    null, [], { agentMinutes: 0 }, { agentMinutes: 36000 }, { totalMinutes: 'x' }, { maxAgents: 'lots' },
+    { maxParallel: 0 }, { poolActive: 1.5 }, { pools: { claude: { maxMinutes: -1 } } },
+    { pools: { shared: { maxActive: 0 } } }, { pools: { codex: { maxTokens: null } } },
+  ]) {
+    write(budget);
+    for (const explicit of [undefined, name]) assert.throws(() => loadProfile(explicit, dir), /budget/);
+  }
+});
+
+test('a Docker resume always requires an explicit profile, even with a profile saved in state', () => {
+  const { dir } = setup(true);
+  const file = path.join(dir, 'saved.json');
+  fs.writeFileSync(file, '{}');
+  for (const workflow of ['verify', 'preserve']) {
+    const run = createRun(path.join(dir, '.crossexam'), { workflow, spec: { profileFile: file } });
+    const result = spawnSync(process.execPath, [cli, 'resume', run.id], { cwd: dir, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--profile/);
+  }
+});
+
+test('a found settings file cannot silently drop a cap on resume', () => {
+  const { dir } = setup(true);
+  const file = path.join(dir, 'crossexam.json');
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: 'utf8' });
+  fs.writeFileSync(file, JSON.stringify({ budget: { pools: { claude: { maxAgents: 0 } } } }));
+  const started = run('run', 'plan', '--brief', 'brief.md', '--lane', 'claude=host', '--lane', 'codex=host');
+  assert.equal(started.status, 5, started.stdout + started.stderr);
+  fs.writeFileSync(file, '{}');
+  const result = run('resume', runId(started.stdout));
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /raise budget.pools.claude.maxAgents.*--profile/);
 });
 
 test('an API-key sign-in, or a lane routed to one, starts no agent', () => {

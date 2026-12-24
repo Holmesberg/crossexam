@@ -36,7 +36,12 @@ export function parseClaude(stdout, schema) {
     : undefined;
   const session = parsed.session_id;
   if (parsed.is_error || parsed.subtype !== 'success') {
-    return { ok: false, error: `claude ended with ${parsed.subtype}: ${String(parsed.result ?? '').slice(0, 400)}`, usage, session };
+    // Only the failed terminal result can attest to an HTTP rejection.
+    // A quoted error inside a successful model answer is ordinary text.
+    const status = parsed.api_error_status;
+    const http = Number.isInteger(status) && status >= 400 && status < 600;
+    const error = `claude ended with ${parsed.subtype}${http ? ` (HTTP ${status})` : ''}: ${String(parsed.result ?? '').slice(0, 400)}`;
+    return { ok: false, error, usage, session, ...(http && { limited: status === 429 }) };
   }
   if (!schema) return { ok: true, text: String(parsed.result ?? ''), usage, session, turns: parsed.num_turns };
   const json = parsed.structured_output ?? parseJsonLoose(parsed.result);
@@ -51,6 +56,7 @@ export function claudeLane() {
       const executable = bin(config);
       if (!executable) return { ok: false, detail: 'claude was not found; set lanes.claude.bin or CROSSEXAM_CLAUDE_BIN' };
       const result = await runProcess({ bin: executable, args: [...ownArgs(config), 'auth', 'status'], cwd: os.homedir(), env: scrubEnv(process.env, config.passEnv), timeoutMs: 30000 });
+      if (result.code !== 0 || result.timedOut || result.truncated) return { ok: false, detail: 'Claude sign-in check failed' };
       const status = parseJsonLoose(result.stdout);
       const plan = status?.authMethod === 'claude.ai' && (status.apiProvider ?? 'firstParty') === 'firstParty';
       if (status?.loggedIn && (plan || config.anySignIn === true)) return { ok: true, detail: `signed in (${status.authMethod})` };

@@ -41,6 +41,8 @@ const launches = (state, run, id) => loadRun(state, run.id).steps[id];
 for (const [family, message] of [
   ['claude', 'Claude AI usage limit reached|1796000000'],
   ['claude', "You've hit your limit · resets 3am (UTC)"],
+  ['claude', "You've hit your 5-hour limit · resets 3:45pm"],
+  ['claude', "You've hit your 24-hour limit · resets 9am (UTC)"],
   ['codex', "You've hit your usage limit. Try again at 9:14 PM."],
 ]) {
   test(`a ${family} usage limit (${message.slice(0, 24)}) pauses the active step, spares the queued one, and resume reuses finished work`, async () => {
@@ -90,6 +92,50 @@ test('a pool refuses to dispatch past its agent limit, host steps included, befo
   assert.match(result.pause.reason, /pool claude agent limit 1/);
   assert.equal(result.steps.two, undefined, 'the second host request was never written');
   assert.equal(result.pools.claude.tokens.host, 1234);
+});
+
+const one = { run: ctx => ctx.agent({ id: 'step', lane: 'claude', role: 'reader', prompt: 'check' }) };
+
+test('timeouts and invalid configuration mentioning limits remain ordinary failed runs', async () => {
+  for (const message of [
+    'Invalid configuration: cannot parse the 5-hour limit in build.yml',
+    "Build failed: you've hit your 5-hour execution time limit for this job.",
+    "Build failed: you've hit your 5-hour limit on execution time for this job.",
+    "Build timed out: you've hit your per-job limit of 5 hours of execution time.",
+    "Build failed: you've hit your wall-clock limit of 5 hours for this job.",
+  ]) {
+    const run = await withEnv({ FAKE_LIMIT_CLAUDE: message }, () =>
+      execute({ ...start(), workflow: one, lanes: lanes(), profile: profile() }));
+    assert.equal(run.state, 'failed', message);
+    assert.ok(run.steps.step.error.includes(message), message);
+    assert.equal(run.pools.claude.limit, undefined);
+  }
+});
+
+test('a failed Claude terminal result carrying an API status takes precedence over prose', async () => {
+  for (const [status, message, state] of [
+    [429, 'capacity exhausted', 'paused_limit'],
+    [400, "Invalid argument: You've hit your 5-hour limit", 'failed'],
+  ]) {
+    const terminal = { type: 'result', is_error: true, subtype: 'success', api_error_status: status, result: message };
+    const config = { bin: process.execPath, binArgs: ['-e', `process.stdin.resume(); console.log(JSON.stringify(process.argv[1] === 'auth' ?
+      {loggedIn:true, authMethod:'claude.ai'} : ${JSON.stringify(terminal)}))`, '--'] };
+    const run = await execute({ ...start(), workflow: one, lanes: lanes(), profile: { lanes: { claude: config } } });
+    assert.equal(run.state, state, run.error);
+    assert.equal(Boolean(run.steps.step.limited), status === 429);
+  }
+});
+
+test('remaining run time limits the lane timeout and exhaustion pauses the run', async () => {
+  let given;
+  const lane = {
+    async available() { return { ok: true }; },
+    async run({ timeoutMs }) { given = timeoutMs; return { ok: false, error: 'timeout', meta: { timedOut: true } }; },
+  };
+  const result = await execute({ ...start({ budget: { agentMinutes: 5, totalMinutes: 1 } }), workflow: one, lanes: { claude: lane } });
+  assert.equal(result.state, 'paused_budget');
+  assert.ok(given > 0 && given <= 60000);
+  assert.equal(result.steps.step.status, 'failed');
 });
 
 test('only one agent per pool is active at a time, and a pool time reservation blocks a step that cannot finish', async () => {

@@ -234,12 +234,11 @@ export function runProcess({ bin, args = [], cwd, env, input, timeoutMs = 0, max
     const started = Date.now();
     const out = [];
     const err = [];
-    let outBytes = 0;
-    let errBytes = 0;
     let truncated = false;
     let timedOut = false;
     let settled = false;
     let timer = null;
+    let drain = null;
     let child;
     const finish = (code, signal, error) => {
       if (settled) return;
@@ -247,6 +246,7 @@ export function runProcess({ bin, args = [], cwd, env, input, timeoutMs = 0, max
       running.delete(child?.pid);
       if (note) fs.rmSync(note, { force: true });
       if (timer) clearTimeout(timer);
+      if (drain) clearTimeout(drain);
       resolve({
         code,
         signal: signal ?? null,
@@ -275,24 +275,43 @@ export function runProcess({ bin, args = [], cwd, env, input, timeoutMs = 0, max
       watchSignals();
       if (note) writeJson(note, { pid: child.pid, bin, since: iso() });
     }
-    child.stdout.on('data', (chunk) => {
-      if (outBytes < maxBytes) {
-        out.push(chunk);
-        outBytes += chunk.length;
-      } else truncated = true;
-    });
-    child.stderr.on('data', (chunk) => {
-      if (errBytes < maxBytes) {
-        err.push(chunk);
-        errBytes += chunk.length;
-      } else truncated = true;
-    });
+    // A grandchild can inherit a pipe and outlive the command. Waiting for
+    // 'close' after killing a dead pid would then hold the run indefinitely.
+    const stop = (reason) => {
+      if (settled) return;
+      if (child.exitCode === null && child.signalCode === null) killTree(child.pid);
+      else if (process.platform !== 'win32') {
+        // Only address the group. Its leader may have exited and its pid been reused.
+        try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+      }
+      for (const stream of child.stdio) stream?.destroy();
+      child.unref();
+      finish(null, child.signalCode, reason);
+    };
+    const collect = (stream, chunks) => {
+      let remaining = maxBytes;
+      stream.on('data', (chunk) => {
+        if (settled) return;
+        chunks.push(chunk.subarray(0, remaining));
+        remaining -= chunk.length;
+        if (remaining < 0) {
+          truncated = true;
+          stop('output limit exceeded');
+        }
+      });
+    };
+    collect(child.stdout, out);
+    collect(child.stderr, err);
     child.on('error', (error) => finish(null, null, error.message));
+    child.on('exit', () => {
+      running.delete(child.pid);
+      if (!settled) drain = setTimeout(() => stop('output pipe remained open after exit'), 1000);
+    });
     child.on('close', (code, signal) => finish(code, signal));
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;
-        killTree(child.pid);
+        stop('timed out');
       }, timeoutMs);
     }
     child.stdin.on('error', () => {});

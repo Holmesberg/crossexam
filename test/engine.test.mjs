@@ -293,6 +293,8 @@ test('of many processes racing for a dead lock, only one holds it at a time', as
   const { state, brief, dir } = workspace();
   const run = start(state, brief);
   fs.writeFileSync(path.join(runDir(state, run.id), 'active.json'), JSON.stringify({ pid: 999999, since: 'then' }));
+  fs.writeFileSync(path.join(runDir(state, run.id), 'active.json.takeover'), JSON.stringify({ pid: 999998 }));
+  fs.writeFileSync(path.join(runDir(state, run.id), 'active.json.takeover.takeover'), '');
   const count = path.join(dir, 'count.txt');
   const inside = path.join(dir, 'inside');
   fs.writeFileSync(count, '0');
@@ -316,6 +318,7 @@ import fs from 'node:fs';
   })));
   assert.deepEqual(codes, Array(8).fill(0));
   assert.equal(fs.readFileSync(count, 'utf8'), '40');
+  assert.deepEqual(fs.readdirSync(runDir(state, run.id)).filter(file => file.startsWith('active.json')), []);
 });
 
 test('the report separates cached input from the rest', () => {

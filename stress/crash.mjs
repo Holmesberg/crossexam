@@ -67,10 +67,9 @@ const stack = (text) => /\n\s+at .+:\d+:\d+/.test(text);
 {
   const w = setup(0); const id = idOf(w.cli('run', 'plan', '--brief', 'brief.md').out); const folder = path.dirname(w.runFile(id));
   fs.writeFileSync(path.join(folder, 'active.json'), JSON.stringify({ pid: 999999 })); fs.writeFileSync(path.join(folder, 'active.json.takeover'), JSON.stringify({ pid: 999998 }));
-  const stuck = w.cli('resume', id); fs.rmSync(path.join(folder, 'active.json.takeover'));
   const freed = w.cli('resume', id);
-  console.log(`D4 dead lock + dead takeover file: exit ${stuck.code}, says how to clear it=${/delete .*takeover/.test(stuck.out)}; after deleting it resume exits ${freed.code}`);
-  if (stuck.code !== 1 || !/takeover/.test(stuck.out) || freed.code !== 3) flag('D4', stuck.out.slice(0, 200));
+  console.log(`D4 dead lock + dead takeover file: resume exits ${freed.code}`);
+  if (freed.code !== 3 || fs.existsSync(path.join(folder, 'active.json.takeover'))) flag('D4', freed.out.slice(0, 200));
   fs.writeFileSync(path.join(folder, 'active.json'), JSON.stringify({ pid: process.pid }));
   const held = w.cli('resume', id);
   console.log(`D5 lock held by a live unrelated process: exit ${held.code}: ${held.out.trim().split('\n')[0].slice(0, 160)}`);

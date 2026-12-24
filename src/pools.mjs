@@ -1,9 +1,12 @@
 // A pool is one account's allowance: a lane, or several lanes that share a subscription.
 // Reservations are checked before a step is dispatched, for host steps too.
 
-const LIMIT_MESSAGE = /usage limit|limit reached|hit your (?:\w+ )?limit|rate[- ]limit|quota (?:exceeded|exhausted)|out of (?:usage|credits)|try again (?:at|after|in) /i;
+// Fallback for command lines that supply only prose. An execution deadline
+// ("5-hour limit on execution time") is not an account reset.
+const LIMIT_MESSAGE = /\b(?:usage limit|rate[- ]limit(?:ed)?|quota (?:exceeded|exhausted)|out of (?:usage|credits)|exceeded your current quota|429 Too Many Requests|reached your usage cap)\b/i;
+const WINDOW = /\bhit your (?:(?:\d+-hour|session|weekly|monthly|opus|sonnet|fable|haiku) )?limit(?=\s*(?:$|[.|·!]|,?\s*(?:resets?|try again)\b))/i;
 
-export const isUsageLimit = (text) => LIMIT_MESSAGE.test(String(text ?? ''));
+export const isUsageLimit = (text) => LIMIT_MESSAGE.test(text) || WINDOW.test(text);
 
 export const poolName = (profile, wanted) => profile.lanes?.[wanted]?.pool ?? wanted;
 

@@ -9,7 +9,7 @@ import { claudeArgs, claudeLane } from '../src/lanes/claude.mjs';
 import { codexArgs, codexLane, parseCodex } from '../src/lanes/codex.mjs';
 import { CRITIQUE_SCHEMA } from '../src/workflows/plan.mjs';
 import { redactLog } from '../src/redact.mjs';
-import { findBin } from '../src/util.mjs';
+import { findBin, runProcess } from '../src/util.mjs';
 
 const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const fake = (name) => ({ bin: process.execPath, binArgs: [path.join(fixtures, name)], passEnv: ['FAKE_FAIL', 'FAKE_CLAUDE_SIGNED_OUT', 'FAKE_CODEX_SIGNED_OUT', 'FAKE_LIMIT_CLAUDE', 'FAKE_LIMIT_CODEX', 'FAKE_HUNT', 'FAKE_SKEPTIC', 'FAKE_AUTH'] });
@@ -98,6 +98,36 @@ test('the lanes refuse sandboxes they should never run', () => {
   assert.throws(() => codexArgs({ sandbox: 'danger-full-access', cwd: '.', lastMessageFile: 'x' }), /refuses/);
   assert.throws(() => claudeArgs({ sandbox: 'workspace-write' }), /read-only/);
   assert.ok(!claudeArgs({ sandbox: 'read-only' }).some((arg) => /dangerously/.test(arg)));
+});
+
+test('an unsuccessful sign-in probe cannot attest to subscription access', async () => {
+  const config = { bin: process.execPath, binArgs: ['-e',
+    'console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" })); process.exitCode = 1;', '--'] };
+  assert.equal((await claudeLane().available(config)).ok, false);
+});
+
+test('inherited output pipes cannot outlive the command deadline', async () => {
+  const script = `const { spawn } = require('node:child_process');
+    const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 7000)'],
+      { stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true, detached: process.platform === 'win32' });
+    c.unref();
+    console.log('exiting');`;
+  const result = await runProcess({ bin: process.execPath, args: ['-e', script], timeoutMs: 2500 });
+  assert.match(result.stdout, /exiting/);
+  assert.equal(result.code, null);
+  assert.ok(result.timedOut || /pipe remained open/.test(result.error));
+  assert.ok(result.durationMs < 6000);
+});
+
+test('the byte cap stops a process even when its first write overflows', async () => {
+  for (const stream of ['stdout', 'stderr']) {
+    const script = `process.${stream}.write('x'.repeat(65536)); setTimeout(() => {}, 5000);`;
+    const result = await runProcess({ bin: process.execPath, args: ['-e', script], timeoutMs: 5000, maxBytes: 47 });
+    assert.equal(result.code, null);
+    assert.ok(result.truncated);
+    assert.equal(result.timedOut, false);
+    assert.equal(result[stream], 'x'.repeat(47));
+  }
 });
 
 test('fake CLIs exit at once when node --test loads them as test files', () => {

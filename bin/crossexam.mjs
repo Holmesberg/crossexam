@@ -8,7 +8,7 @@ import { coverageReport, loadManifest, renderCoverage } from '../src/capabilitie
 import { execute } from '../src/engine.mjs';
 import { changedGateFiles, gateHashes } from '../src/gates.mjs';
 import { createLanes } from '../src/lanes/index.mjs';
-import { loadProfile } from '../src/profile.mjs';
+import { budgetIncrease, loadProfile } from '../src/profile.mjs';
 import { renderReport, writeReport } from '../src/report.mjs';
 import { acquire, appendEvent, createRun, listRuns, loadRun, runDir, saveRun } from '../src/store.mjs';
 import { iso, parseJsonLoose, readJson, schemaErrors, writeText } from '../src/util.mjs';
@@ -276,6 +276,7 @@ switch (command) {
   case 'resume': {
     const { run, release } = open(rest[0], 0);
     const fresh = ['verify', 'preserve'].includes(run.workflow);
+    if (fresh && !options.profile) fail('Name the Docker profile again with --profile <file>.');
     if (run.state === 'done' && !fresh && !Object.values(run.gates).some((gate) => changedGateFiles(runDir(state, run.id), gate).length)) {
       fail(`Run ${run.id} is already done.`);
     }
@@ -285,6 +286,8 @@ switch (command) {
     if (options.lane) run.spec.laneOverrides = { ...run.spec.laneOverrides, ...routes(options.lane) };
     // A saved run can come with a repository too, so the profile it names is trusted only when named again here.
     const { file, profile } = options.profile || !run.spec.profileFile ? profileFor(options.profile) : savedProfile(run.spec.profileFile);
+    const raised = !options.profile && budgetIncrease(profile.budget, run.budget);
+    if (raised) fail(`Resume would raise ${raised}. Name a trusted file with --profile to change limits.`);
     if (fresh) run.spec.profileFile = file;
     await go(run, profile, release);
     break;

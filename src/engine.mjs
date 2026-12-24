@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { changedGateFiles } from './gates.mjs';
 import { addUsage, isUsageLimit, poolBlock, poolName, poolState } from './pools.mjs';
+import { DEFAULT_BUDGET, validateBudget } from './profile.mjs';
 import { redact } from './redact.mjs';
 import { acquire, appendEvent, runDir, saveRun } from './store.mjs';
 import { writeReport } from './report.mjs';
@@ -16,11 +17,19 @@ export class Pause extends Error {
   }
 }
 
-export const DEFAULT_BUDGET = { maxAgents: 12, maxParallel: 2, agentMinutes: 30, totalMinutes: 180, poolActive: 1, pools: {} };
+export { DEFAULT_BUDGET };
 const STEP_ID = /^[a-z0-9][a-z0-9-]*$/;
 
 // `release` comes from a caller that already holds the run's lock, so that it could load the run safely.
 export async function execute({ state, run, workflow, lanes, profile = {}, release = acquire(state, run.id) }) {
+  try {
+    return await executeLocked({ state, run, workflow, lanes, profile });
+  } finally {
+    release();
+  }
+}
+
+async function executeLocked({ state, run, workflow, lanes, profile }) {
   const startedAt = Date.now();
   const budget = { ...DEFAULT_BUDGET, ...(profile.budget ?? {}), ...(run.spec.budget ?? {}) };
   run.budget = budget;
@@ -31,9 +40,11 @@ export async function execute({ state, run, workflow, lanes, profile = {}, relea
   saveRun(state, run);
   appendEvent(state, run.id, { type: 'execute', budget });
   for (const left of stopLeftAgents(path.join(runDir(state, run.id), 'steps'))) appendEvent(state, run.id, { type: 'left-agent-stopped', ...left });
-  const context = createContext({ state, run, lanes, profile, budget, startedAt });
   let fingerprint;
   try {
+    if (profile.budget !== undefined) validateBudget(profile.budget);
+    if (run.spec.budget !== undefined) validateBudget(run.spec.budget);
+    const context = createContext({ state, run, lanes, profile, budget, startedAt });
     if (run.spec.snapshot) {
       if (run.snapshotMismatch) throw new Error('The benchmark inputs changed. Start a fresh run.');
       const { snapshot } = await import('./eval/snapshot.mjs');
@@ -67,7 +78,6 @@ export async function execute({ state, run, workflow, lanes, profile = {}, relea
     saveRun(state, run);
     appendEvent(state, run.id, { type: 'stop', state: run.state, pause: run.pause, error: run.error?.split('\n')[0] });
     writeReport(state, run);
-    release();
   }
   return run;
 }
@@ -292,7 +302,9 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         writeText(path.join(stepDir(id), 'prompt.md'), prompt);
         log({ type: 'step-start', id, lane, role });
         // A lane that throws, on a setting it refuses for example, fails its step like any other error.
-        const result = await Promise.resolve().then(() => lanes[lane].run({
+        const remaining = budget.totalMinutes * 60000 - run.elapsedMs - (Date.now() - startedAt);
+        const timeoutMs = Math.floor(Math.min(wantMs, remaining));
+        const result = timeoutMs < 1 ? { ok: false, error: 'run time budget spent' } : await Promise.resolve().then(() => lanes[lane].run({
           id,
           role,
           prompt,
@@ -302,8 +314,11 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
           addDirs: dirs,
           config,
           stepDir: stepDir(id),
-          timeoutMs: budget.agentMinutes * 60000,
+          timeoutMs,
         })).catch((error) => ({ ok: false, error: String(error?.message ?? error) }));
+        const exhausted = remaining <= wantMs && result.meta?.timedOut ||
+          run.elapsedMs + Date.now() - startedAt >= budget.totalMinutes * 60000;
+        if (exhausted) Object.assign(result, { ok: false, error: 'run time budget spent' });
         if (result.error) result.error = redact(result.error);
         if (result.ok && schema) {
           const errors = result.json === undefined ? ['no structured answer'] : schemaErrors(schema, result.json);
@@ -315,7 +330,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         reserved.set(pool, reserved.get(pool) - wantMs);
         reservedHere = false;
         addUsage(poolState(run, pool), result.usage, result.meta?.durationMs ?? Date.now() - began);
-        const limited = !result.ok && isUsageLimit(result.error);
+        const limited = !result.ok && !exhausted && (result.limited ?? isUsageLimit(result.error));
         if (limited) poolState(run, pool).limit = { message: String(result.error).split('\n')[0].slice(0, 300), step: id, at: iso() };
         writeJson(path.join(stepDir(id), 'meta.json'), { usage: result.usage ?? null, session: result.session ?? null, ...(result.meta ?? {}) });
         run.steps[id] = {
@@ -334,6 +349,7 @@ function createContext({ state, run, lanes, profile, budget, startedAt }) {
         save();
         log({ type: result.ok ? 'step-done' : 'step-failed', id, lane, error: result.error });
         if (limited) throw new Pause('paused_limit', { reason: poolState(run, pool).limit.message, pool, step: id });
+        if (exhausted) throw new Pause('paused_budget', { reason: result.error, step: id });
         if (!result.ok) throw new Error(`Step ${id} failed on ${lane}: ${result.error}`);
         return { text: result.text, json: result.json, lane, blindness: run.steps[id].blindness };
       } finally {

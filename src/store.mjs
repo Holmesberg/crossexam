@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { iso, newId, readJson, sleepSync, writeJson } from './util.mjs';
@@ -69,28 +70,34 @@ process.on('exit', () => {
   for (const file of held) fs.rmSync(file, { force: true });
 });
 
-// Creating a file that must not exist yet is one step on disk, so only one process can win.
+// Publish the complete owner record in one exclusive operation. A crash
+// before the link can leave an inert temp file but never a partial lock.
 function create(file) {
+  const note = `${file}.${randomUUID()}.tmp`;
+  fs.writeFileSync(note, JSON.stringify({ pid: process.pid, since: iso() }), { flag: 'wx' });
   try {
-    fs.writeFileSync(file, JSON.stringify({ pid: process.pid, since: iso() }), { flag: 'wx' });
+    fs.linkSync(note, file);
+    held.add(file);
     return true;
   } catch (error) {
     if (['EEXIST', 'EPERM', 'EBUSY'].includes(error.code)) return false; // Windows reports a file being deleted as EPERM
     throw error;
+  } finally {
+    fs.rmSync(note, { force: true });
   }
 }
 
 // Who holds a lock: a live process, nobody (a crash left it), or undefined when the file is gone.
 function holder(file) {
   try {
-    const age = Date.now() - fs.statSync(file).mtimeMs;
     const text = fs.readFileSync(file, 'utf8');
     let record;
     try {
       record = JSON.parse(text);
     } catch {
-      return { live: age < 10000, record: {} }; // its owner may still be writing it
+      return { live: false, record: {} };
     }
+    if (!Number.isSafeInteger(record?.pid) || record.pid < 1) return { live: false, record: {} };
     return { live: record.pid === process.pid ? held.has(file) : alive(record.pid), record };
   } catch (error) {
     if (['ENOENT', 'EPERM', 'EBUSY'].includes(error.code)) return undefined;
@@ -101,32 +108,39 @@ function holder(file) {
 // True while a live process holds the run's lock.
 export const lockedRun = (dir) => holder(path.join(dir, 'active.json'))?.live === true;
 
+function release(file) {
+  if (held.delete(file)) fs.rmSync(file, { force: true });
+}
+
+// An interrupted recovery can itself leave a stale guard. Apply the same
+// exclusive claim and re-check there, never unlink a guard based on an old read.
+function clearDead(file, recovered) {
+  const guard = `${file}.takeover`;
+  if (!create(guard)) {
+    if (holder(guard)?.live === false) clearDead(guard);
+    return;
+  }
+  try {
+    const still = holder(file);
+    if (still?.live === false) {
+      recovered?.(still.record);
+      fs.rmSync(file, { force: true });
+    }
+  } finally {
+    release(guard);
+  }
+}
+
 // One process at a time may change a run. Take the lock before loading the run, or the copy may already be old.
 export function acquire(state, id, { waitMs = 0 } = {}) {
   const file = path.join(runDir(state, id), 'active.json');
-  const takeover = `${file}.takeover`;
   const until = Date.now() + waitMs;
   for (let tries = 0; ; tries += 1) {
-    if (create(file)) {
-      held.add(file);
-      return () => {
-        if (held.delete(file)) fs.rmSync(file, { force: true });
-      };
-    }
+    if (create(file)) return () => release(file);
     const now = holder(file);
-    if (now && !now.live && create(takeover)) {
-      // Only one process clears a dead lock, and it looks again first: another may have replaced it meanwhile.
-      try {
-        const still = holder(file);
-        if (still && !still.live) {
-          appendEvent(state, id, { type: 'recovered-interrupted-attempt', previous: still.record });
-          fs.rmSync(file, { force: true });
-        }
-      } finally {
-        fs.rmSync(takeover, { force: true });
-      }
-    } else if (now && !now.live && holder(takeover)?.live === false) {
-      throw new Error(`Run ${id} was interrupted while it was being recovered. Check that no crossexam process is running, then delete ${takeover}.`);
+    if (now && !now.live) {
+      clearDead(file, previous => appendEvent(state, id, { type: 'recovered-interrupted-attempt', previous }));
+      if (Date.now() >= until && tries >= 50) throw new Error(`Run ${id} is already being recovered.`);
     } else if (Date.now() >= until && (now?.live || tries >= 50)) {
       throw new Error(`Run ${id} is already active${now?.record.pid ? ` in process ${now.record.pid}` : ''}. Try again when it stops. If no crossexam process is running, delete ${file}.`);
     }
